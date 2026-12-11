@@ -1,10 +1,12 @@
 # Builds tidy.exe on Windows and publishes it as a GitHub Release.
-# Runs when a version tag like v1.0.0 is pushed (or by hand from the Actions tab).
+# A new release is made whenever the number in VERSION changes on main
+# (or by hand: Actions tab > "Build tidy.exe" > Run workflow).
 name: Build tidy.exe
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: [VERSION]
   workflow_dispatch:
 
 permissions:
@@ -32,8 +34,14 @@ jobs:
           path: dist/tidy.exe
 
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/tidy.exe --title "tidy $GITHUB_REF_NAME" --generate-notes
+        run: |
+          TAG="v$(tr -d ' \r\n' < VERSION)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, replacing its tidy.exe"
+            gh release upload "$TAG" dist/tidy.exe --clobber
+          else
+            gh release create "$TAG" dist/tidy.exe --target "$GITHUB_SHA" --title "tidy $TAG" --generate-notes
+          fi

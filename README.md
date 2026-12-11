@@ -56,5 +56,6 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 |---|---|
 | `tidy.py` | The whole app |
 | `build_exe.bat` | One-click Windows .exe build (uses PyInstaller) |
-| `.github/workflows/release.yml` | Builds `tidy.exe` on GitHub and publishes it as a Release when a version tag (like `v1.0.0`) is pushed |
+| `VERSION` | The current version. Changing it publishes a new release |
+| `.github/workflows/release.yml` | Builds `tidy.exe` on GitHub and publishes it as a Release whenever `VERSION` changes |
 | `tools/make_images.py` | Regenerates the rounded UI images embedded in `tidy.py` (needs Pillow) |
