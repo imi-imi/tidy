@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+
+# exe build output
+build/
+dist/
+*.spec
+build_log.txt
+tidy.exe
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini

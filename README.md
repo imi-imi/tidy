@@ -1,2 +1,53 @@
 # tidy
-A program to rename and organize selected files and folders on your computer. 
+
+A program to rename and organize selected files and folders on your computer.
+
+Rename files and folders in bulk, or sort files into folders by name. Built for organizing 3D and game-art assets (meshes, textures, source files), but it works on any files.
+
+![tidy screenshot](screenshot.png)
+
+## Features
+
+**Rename Files**
+- Add a prefix or suffix (suffixes go before the extension: `Barrel` + `_LOD0` = `Barrel_LOD0.fbx`)
+- Find and replace text anywhere in the name
+- Live preview: changes show in green before anything is touched
+
+**Rename Folders**
+- Same rename tools for folders that already exist
+- Add one folder at a time, or every folder inside a parent folder
+
+**Create Folders**
+- Groups files into folders by name similarity (`SM_Barrel_01.fbx` and `T_Barrel_Normal.png` both go into `Barrel/`)
+- Or group by prefixes you type in
+- Ignores common asset prefixes like `SM_`, `T_`, `M_` when comparing (editable)
+- Move or copy, choose where the folders go, and rename the folders as they're made
+
+**Everywhere**
+- Files that were moved, renamed or deleted outside the app show in red and are skipped
+- The list clears after each run
+- **Undo Last Action** puts everything back
+
+## Run it
+
+Needs Python 3.8+ (tkinter comes with the standard Windows and Mac installers). No other installs.
+
+```
+python tidy.py
+```
+
+## Build the Windows .exe
+
+1. Install Python from [python.org](https://www.python.org/downloads/) and tick **Add python.exe to PATH**.
+2. Double-click `build_exe.bat`.
+3. `tidy.exe` appears in the same folder. It runs on any Windows PC without Python.
+
+Windows may show "Windows protected your PC" the first time, because the exe isn't signed. Click **More info > Run anyway**.
+
+## Project files
+
+| File | What it is |
+|---|---|
+| `tidy.py` | The whole app |
+| `build_exe.bat` | One-click Windows .exe build (uses PyInstaller) |
+| `tools/make_images.py` | Regenerates the rounded UI images embedded in `tidy.py` (needs Pillow) |
