@@ -1,0 +1,39 @@
+# Builds tidy.exe on Windows and publishes it as a GitHub Release.
+# Runs when a version tag like v1.0.0 is pushed (or by hand from the Actions tab).
+name: Build tidy.exe
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the exe
+        run: |
+          python -m pip install --upgrade pyinstaller
+          python -m PyInstaller --onefile --windowed --clean --noconfirm --name tidy tidy.py
+
+      - name: Keep a copy on the run page
+        uses: actions/upload-artifact@v4
+        with:
+          name: tidy-exe
+          path: dist/tidy.exe
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/tidy.exe --title "tidy $GITHUB_REF_NAME" --generate-notes

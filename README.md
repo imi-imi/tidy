@@ -6,6 +6,12 @@ Rename files and folders in bulk, or sort files into folders by name. Built for 
 
 ![tidy screenshot](screenshot.png)
 
+## Download
+
+**[Download tidy.exe](https://github.com/imi-imi/tidy/releases/latest)** (Windows, no install needed)
+
+Windows may show "Windows protected your PC" the first time, because the exe isn't signed. Click **More info > Run anyway**.
+
 ## Features
 
 **Rename Files**
@@ -50,4 +56,5 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 |---|---|
 | `tidy.py` | The whole app |
 | `build_exe.bat` | One-click Windows .exe build (uses PyInstaller) |
+| `.github/workflows/release.yml` | Builds `tidy.exe` on GitHub and publishes it as a Release when a version tag (like `v1.0.0`) is pushed |
 | `tools/make_images.py` | Regenerates the rounded UI images embedded in `tidy.py` (needs Pillow) |
