@@ -28,6 +28,7 @@ S = 4  # draw 4x bigger, then shrink, for smooth edges
 # instead of ~200 ms when you switch tabs. tidy.py still asks for the small size (BASE_SIZE there).
 CARD_W, CARD_H = 1600, 1000   # panels
 WIDE_W, WIDE_H = 480, 64      # buttons, text boxes, tabs, pills
+POPUP_W, POPUP_H = 600, 600   # dropdown menus
 
 
 def read_palettes():
@@ -116,6 +117,33 @@ def on(im, bg):
     return Image.alpha_composite(base, im).convert("RGB")
 
 
+def key_color(h):
+    """Almost the window color: popups make this exact color see-through on Windows, so their
+    corners are round. Where that isn't supported it still looks like the window behind."""
+    r, g, b = (int(h.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+    return "#%02x%02x%02x" % (r, g, b + 1 if b < 255 else b - 1)
+
+
+def keyed(im, bg):
+    """Like on(), but the fully empty corner pixels get the see-through key color."""
+    solid = on(im, bg)
+    key = Image.new("RGB", im.size, rgba(key_color(bg))[:3])
+    mask = im.getchannel("A").point(lambda a: 255 if a == 0 else 0)
+    return Image.composite(key, solid, mask)
+
+
+def mix(a, b, t):
+    ca, cb = rgba(a), rgba(b)
+    return "#%02x%02x%02x" % tuple(round(ca[i] + (cb[i] - ca[i]) * t) for i in range(3))
+
+
+def scroll_thumb(color, bg, w=12, h=400):
+    """A pill-shaped scrollbar handle, a little narrower than its track."""
+    im = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
+    ImageDraw.Draw(im).rounded_rectangle([3 * S, 2 * S, (w - 3) * S - 1, (h - 2) * S - 1], 3 * S, fill=rgba(color))
+    return on(im.resize((w, h), Image.LANCZOS), bg)
+
+
 def pieces(P):
     ring = P["entry_ring"] or None
     W, H = WIDE_W, WIDE_H
@@ -146,6 +174,9 @@ def pieces(P):
         out["rad_off" + sfx] = on(radio(False, P["field"], P["border"]), P[where])
         out["rad_hov" + sfx] = on(radio(False, P["hover"], P["border"]), P[where])
         out["rad_on" + sfx] = on(radio(True, P["accent"], None), P[where])
+    out["popup"] = keyed(rrect(POPUP_W, POPUP_H, 10, P["card"], P["border"], 1.0), P["bg"])
+    out["sb_thumb"] = scroll_thumb(P["border"], P["card"])
+    out["sb_thumb_h"] = scroll_thumb(mix(P["border"], P["muted"], 0.45), P["card"])
     for kind in ("system", "light", "grey", "dark"):
         out["ico_" + kind] = theme_icon(kind, P["text"])
     return out
