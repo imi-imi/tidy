@@ -1,0 +1,21 @@
+name: Perf (temporary)
+on:
+  push:
+    branches: [claude/project-thread-n20vmp]
+    paths: [tools/perf_tabs.py, .github/workflows/perf.yml]
+permissions:
+  contents: read
+jobs:
+  perf:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Time tab switches
+        run: |
+          python tools/perf_tabs.py base
+          python tools/perf_tabs.py nocomp
+          python tools/perf_tabs.py noimg
+          python tools/perf_tabs.py notree
