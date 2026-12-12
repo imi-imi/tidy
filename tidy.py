@@ -757,6 +757,12 @@ def enable_drop(widget, on_drop):
         WM_DROPFILES, GWLP_WNDPROC = 0x0233, -4
 
         hwnd = widget.winfo_id()
+        dropped = []
+
+        def poll():
+            while dropped:
+                on_drop(dropped.pop(0))
+            widget.after(150, poll)
 
         def proc(h, msg, wparam, lparam):
             if msg == WM_DROPFILES:
@@ -767,13 +773,14 @@ def enable_drop(widget, on_drop):
                     shell32.DragQueryFileW(wparam, i, buf, n)
                     paths.append(buf.value)
                 shell32.DragFinish(wparam)
-                widget.after(0, on_drop, paths)  # handle it after Windows is done with the message
+                dropped.append(paths)  # picked up by poll(): calling Tk from in here would crash Python
                 return 0
             return user32.CallWindowProcW(old, h, msg, wparam, lparam)
 
         widget._drop_proc = WNDPROC(proc)  # keep a reference so it isn't garbage collected
         old = user32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, ctypes.cast(widget._drop_proc, ctypes.c_void_p))
         shell32.DragAcceptFiles(hwnd, True)
+        poll()
         return True
     except Exception:
         return False  # drag and drop is a convenience: the buttons still work
