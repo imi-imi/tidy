@@ -147,6 +147,73 @@ class ClashTests(unittest.TestCase):
         self.assertEqual(self.check(["Rock.fbx"], [("Rock.fbx", "Rock_LOD0.fbx")]), {})
 
 
+class UndoTests(unittest.TestCase):
+    """Undo puts things back, but never overwrites or deletes something that changed since."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self._showinfo = getattr(tidy.messagebox, "showinfo", None)
+        tidy.messagebox.showinfo = lambda *a, **k: None
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+        if self._showinfo:
+            tidy.messagebox.showinfo = self._showinfo
+
+    def p(self, n):
+        return os.path.join(self.dir, n)
+
+    def write(self, n, text):
+        with open(self.p(n), "w") as f:
+            f.write(text)
+
+    def read(self, n):
+        with open(self.p(n)) as f:
+            return f.read()
+
+    def run_and_undo(self, moves, copying=False, between=None):
+        app = _FakeApp()
+        tidy.App.execute(app, [(self.p(a), self.p(b)) for a, b in moves], copying)
+        if between:
+            between()
+        tidy.App.undo(app)
+        return app
+
+    def test_plain_undo(self):
+        self.write("Barrel_old.fbx", "mesh")
+        self.run_and_undo([("Barrel_old.fbx", "Barrel.fbx")])
+        self.assertEqual(sorted(os.listdir(self.dir)), ["Barrel_old.fbx"])
+
+    def test_new_file_took_old_name(self):
+        self.write("Barrel_old.fbx", "mesh")
+        self.run_and_undo([("Barrel_old.fbx", "Barrel.fbx")], between=lambda: self.write("Barrel_old.fbx", "newer"))
+        self.assertEqual(self.read("Barrel_old.fbx"), "newer")  # not overwritten
+        self.assertEqual(self.read("Barrel.fbx"), "mesh")       # still there under the new name
+
+    def test_moved_away_since(self):
+        self.write("a.txt", "x")
+        self.run_and_undo([("a.txt", "b.txt")], between=lambda: os.rename(self.p("b.txt"), self.p("c.txt")))
+        self.assertEqual(sorted(os.listdir(self.dir)), ["c.txt"])
+
+    def test_edited_copy_is_kept(self):
+        os.makedirs(self.p("out"))
+        self.write("a.txt", "x")
+
+        def edit():
+            self.write("out/a.txt", "edited")
+            t = os.path.getmtime(self.p("out/a.txt")) + 5
+            os.utime(self.p("out/a.txt"), (t, t))
+        self.run_and_undo([("a.txt", "out/a.txt")], copying=True, between=edit)
+        self.assertEqual(self.read("out/a.txt"), "edited")
+
+    def test_untouched_copy_is_removed(self):
+        os.makedirs(self.p("out"))
+        self.write("a.txt", "x")
+        self.run_and_undo([("a.txt", "out/a.txt")], copying=True)
+        self.assertFalse(os.path.exists(self.p("out/a.txt")))
+        self.assertTrue(os.path.exists(self.p("a.txt")))
+
+
 class FolderListingTests(unittest.TestCase):
     def test_files_in_folder_skips_hidden_and_junk(self):
         d = tempfile.mkdtemp()

@@ -1892,7 +1892,7 @@ class App(tk.Tk):
 
     def execute(self, plan, copying=False):
         """Run (src, dst) moves/renames/copies. Returns how many succeeded."""
-        log, errors = [], []
+        log, errors, stamps = [], [], {}
         for src, dst in plan:
             try:
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -1909,10 +1909,13 @@ class App(tk.Tk):
                     else:
                         shutil.move(src, dst)
                 log.append((src, dst, copying))
+                if copying:
+                    stamps[dst] = os.path.getmtime(dst)  # so Undo can tell if the copy was edited
             except Exception as e:
                 errors.append(f"{os.path.basename(src)}: {e}")
 
         self.undo_log = log
+        self.undo_stamps = stamps
         self.undo_btn.config(state="normal" if log else "disabled")
         msg = f"Done. {len(log)} items {'copied' if copying else 'changed'}."
         if errors:
@@ -1926,33 +1929,49 @@ class App(tk.Tk):
         return len(log)
 
     def undo(self):
+        """Put the last action back. Never overwrites or deletes anything that changed since."""
         if not self.undo_log:
             return
-        problems = 0
+        stamps = getattr(self, "undo_stamps", {})
+        done, skipped = [], []
         for src, dst, was_copy in reversed(self.undo_log):
+            name = os.path.basename(src)
             try:
+                if not os.path.lexists(dst):
+                    skipped.append(f"{os.path.basename(dst)}: moved or deleted since")
+                    continue
                 if was_copy:
+                    if dst in stamps and os.path.getmtime(dst) != stamps[dst]:
+                        skipped.append(f"{os.path.basename(dst)}: changed since it was copied, so it was kept")
+                        continue
                     (shutil.rmtree if os.path.isdir(dst) else os.remove)(dst)
                 elif src.lower() == dst.lower():
                     tmp = unique_path(dst + ".tmp_rename")
                     os.rename(dst, tmp)
                     os.rename(tmp, src)
                 else:
+                    if os.path.lexists(src):  # something new took the old name: leave both alone
+                        skipped.append(f"{name}: a newer item has that name now, so it stays as {os.path.basename(dst)}")
+                        continue
+                    os.makedirs(os.path.dirname(src), exist_ok=True)
                     shutil.move(dst, src)
+                if not was_copy:
+                    done.append((dst, src))
                 folder = os.path.dirname(dst)
                 if folder != os.path.dirname(src) and os.path.isdir(folder) and not os.listdir(folder):
                     os.rmdir(folder)
-            except Exception:
-                problems += 1
-        back = [(d, s) for s, d, c in reversed(self.undo_log) if not c]
+            except Exception as e:
+                skipped.append(f"{name}: {e}")
         for t in self.tabs:
-            t.remap(back)
+            t.remap(done)
         self.undo_log = []
+        self.undo_stamps = {}
         self.undo_btn.config(state="disabled")
-        msg = "Last action was undone." + (f" {problems} items couldn't be restored." if problems else "")
+        msg = "Last action was undone."
+        if skipped:
+            msg += f" {len(skipped)} item{'s' if len(skipped) != 1 else ''} left as {'they are' if len(skipped) != 1 else 'it is'}."
         self.status.config(text="↶  " + msg, style="Muted.TLabel")
-        messagebox.showinfo("Undone", msg)
-
+        messagebox.showinfo("Undone", msg + ("\n\n" + "\n".join(skipped[:15]) if skipped else ""))
 
 if __name__ == "__main__":
     App().mainloop()

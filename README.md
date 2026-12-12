@@ -61,7 +61,7 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 - **Theme:** the icon button at the top right picks System, Light, Deep Slate or Dark. System follows your Windows or Mac setting. Your choice is remembered
 - Files that were moved, renamed or deleted outside the app show in red and are skipped
 - The list clears after each run
-- **Undo Last Action** puts everything back
+- **Undo Last Action** puts everything back. It never overwrites a file that took an old name, and keeps copies you edited since
 - **Drag and drop** (Windows): drop files or folders from File Explorer onto the window to add them to the tab you're on
 
 ## For developers
