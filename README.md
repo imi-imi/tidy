@@ -59,6 +59,7 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 **Everywhere**
 - **About:** who made tidy and the version number (top right)
 - **Theme:** the icon button at the top right picks System, Light, Deep Slate or Dark. System follows your Windows or Mac setting. Your choice is remembered
+- **Update notice:** on launch tidy quietly checks GitHub for a newer version. If there is one, a small "tidy X is out" link shows at the bottom. Nothing shows if you are up to date or offline
 - Files that were moved, renamed or deleted outside the app show in red and are skipped
 - The list clears after each run
 - **Undo Last Action** puts everything back

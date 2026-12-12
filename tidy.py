@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 import tkinter as tk
 import webbrowser
@@ -20,6 +21,32 @@ from tkinter import ttk, filedialog, messagebox
 APP_VERSION = "1.3.1"   # keep in step with the VERSION file
 REPO_URL = "https://github.com/imi-imi/tidy"
 PROFILE_URL = "https://github.com/imi-imi"
+RELEASES_API = "https://api.github.com/repos/imi-imi/tidy/releases/latest"
+
+
+def version_tuple(v):
+    """'v1.3.1' -> (1, 3, 1)"""
+    return tuple(int(n) for n in re.findall(r"\d+", v or "")[:3])
+
+
+def fetch_latest(timeout=5):
+    """Ask GitHub for the newest release: (version, page url), or None if offline or anything goes wrong."""
+    try:
+        import urllib.request
+        req = urllib.request.Request(RELEASES_API, headers={"Accept": "application/vnd.github+json",
+                                                            "User-Agent": "tidy-update-check"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.load(r)
+        return data["tag_name"].lstrip("v"), data.get("html_url") or REPO_URL + "/releases/latest"
+    except Exception:
+        return None
+
+
+def newer_release(latest, current=APP_VERSION):
+    """latest (from fetch_latest) if it's newer than this copy of tidy, else None."""
+    if latest and version_tuple(latest[0]) > version_tuple(current):
+        return latest
+    return None
 
 ABOUT_TEXT = (
     "This tool helps you bulk rename, create folders, and keep your folders clean.",
@@ -635,6 +662,8 @@ def set_theme(root, mode):
     s.configure("AboutBody.TLabel", background=C["card"], foreground=C["text"], font=(F, 10))
     s.configure("AboutFree.TLabel", background=C["card"], foreground=C["yellow"], font=(F, 10, "bold"))
     s.configure("AboutLink.TLabel", background=C["card"], foreground=C["accent2"], font=(F, 10))
+    s.configure("Update.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, 10))
+    s.configure("UpdateHover.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, 10, "underline"))
     s.configure("AboutLinkHover.TLabel", background=C["card"], foreground=C["accent2"], font=(F, 10, "underline"))
 
     # buttons (the rounded image draws the shape; background = whatever is behind the button)
@@ -1733,6 +1762,11 @@ class App(tk.Tk):
         self.status.pack(side="left")
         self.undo_btn = ttk.Button(bar, text="↶  Undo Last Action", command=self.undo, state="disabled")
         self.undo_btn.pack(side="right")
+        self.update_link = ttk.Label(bar, style="Update.TLabel", cursor="hand2")  # shown only if there's a newer tidy
+        if self.settings.get("check_updates", True):
+            self._update_found = None
+            threading.Thread(target=self._check_for_update, daemon=True).start()
+            self.after(1000, self._poll_update, 20)
 
         # Tabs: all three pages are built once and stacked in the same spot.
         # Switching just brings the finished page to the front, so nothing has to redraw piece by piece.
@@ -1924,6 +1958,25 @@ class App(tk.Tk):
             for t in self.tabs:
                 t.remap(mapping)
         return len(log)
+
+    # ---- update notice: one quiet check on launch, nothing shown unless there's a newer version
+    def _check_for_update(self):
+        self._update_found = newer_release(fetch_latest()) or False  # runs in the background, never touches the window
+
+    def _poll_update(self, tries):
+        found = self._update_found
+        if found is None and tries > 0:
+            self.after(1000, self._poll_update, tries - 1)
+        elif found:
+            self.show_update(*found)
+
+    def show_update(self, version, url):
+        link = self.update_link
+        link.configure(text=f"⬆  tidy {version} is out. Get it")
+        link.bind("<Button-1>", lambda _e: webbrowser.open(url))
+        link.bind("<Enter>", lambda _e: link.configure(style="UpdateHover.TLabel"))
+        link.bind("<Leave>", lambda _e: link.configure(style="Update.TLabel"))
+        link.pack(side="right", padx=(0, 16))
 
     def undo(self):
         if not self.undo_log:
