@@ -28,9 +28,20 @@ tidy is free to use under the [MIT license](LICENSE).
 
 ## Features
 
+**Workflows**
+- The first time tidy opens it asks **Choose your Workflow**: General, 3D Art, Photography or Audio & SFX
+- A Workflow fills in starting suggestions for that kind of work. Nothing is locked: change any box, or switch Workflow any time with the button at the top right
+- Each Workflow (except General) comes with one built-in **starter preset** based on the most widely used naming in that field:
+  - 3D Art: type prefixes, `Barrel.fbx` → `SM_Barrel.fbx`, `Barrel_Normal.png` → `T_Barrel_Normal.png`
+  - Photography: date first, `IMG_0042.CR3` → `2026-03-14_0042.CR3`, and Create Folders makes a folder per day
+  - Audio & SFX: UCS style (Universal Category System, the sound library standard), adds your `_CreatorID_SourceID` to the end
+- The Presets menu shows the starter plus presets you saved in that Workflow. Tick **Show presets from all Workflows** in the Workflow menu to see everything
+
 **Rename Files**
 - Add a prefix or suffix (suffixes go before the extension: `Barrel` + `_LOD0` = `Barrel_LOD0.fbx`)
 - Find and replace text anywhere in the name
+- **Prefix by type:** a different prefix per file type, like `SM_ .fbx .obj, T_ .png .tga`. Files that already have it are skipped
+- `{date}` in any box becomes the file's date, like `2026-03-14`
 - Characters Windows doesn't allow in names (like `: ? * /`) become `_`, so a rename never fails halfway
 - Live preview: changes show in green before anything is touched
 - **Presets:** save a rename setup under your own name and load it again on any tab. Presets are saved only on your computer
@@ -43,7 +54,7 @@ tidy is free to use under the [MIT license](LICENSE).
 **Create Folders**
 - Groups files into folders by name similarity (`SM_Barrel_01.fbx` and `T_Barrel_Normal.png` both go into `Barrel/`)
 - Or group by prefixes you type in
-- Ignores common asset prefixes like `SM_`, `T_`, `M_` when comparing (editable)
+- Can ignore prefixes like `SM_`, `T_`, `M_` when comparing (the 3D Art Workflow fills these in, editable)
 - Move or copy, choose where the folders go, and rename the folders as they're made
 
 **Everywhere**

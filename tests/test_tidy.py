@@ -27,8 +27,8 @@ except ImportError:  # some Pythons come without tkinter; the logic tested here 
 import tidy  # noqa: E402
 
 
-def rules(pre="", suf="", find="", repl=""):
-    return {"pre": pre, "suf": suf, "find": find, "repl": repl}
+def rules(pre="", suf="", find="", repl="", types=""):
+    return {"pre": pre, "suf": suf, "find": find, "repl": repl, "types": types}
 
 
 class RenameTests(unittest.TestCase):
@@ -247,3 +247,76 @@ class VersionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TypePrefixAndDateTests(unittest.TestCase):
+    TYPES = "SM_ .fbx .obj, T_ .png .tga"
+
+    def test_parse_type_prefixes(self):
+        self.assertEqual(tidy.parse_type_prefixes("SM_ .fbx obj, T_ .PNG, lonely"),
+                         {".fbx": "SM_", ".obj": "SM_", ".png": "T_"})
+
+    def test_prefix_by_type(self):
+        self.assertEqual(tidy.rename_file("Barrel.fbx", rules(types=self.TYPES)), "SM_Barrel.fbx")
+        self.assertEqual(tidy.rename_file("Barrel_Normal.PNG", rules(types=self.TYPES)), "T_Barrel_Normal.PNG")
+        self.assertEqual(tidy.rename_file("Barrel.wav", rules(types=self.TYPES)), "Barrel.wav")
+
+    def test_prefix_by_type_skips_files_that_have_it(self):
+        self.assertEqual(tidy.rename_file("SM_Barrel.fbx", rules(types=self.TYPES)), "SM_Barrel.fbx")
+        self.assertEqual(tidy.rename_file("sm_Barrel.fbx", rules(types=self.TYPES)), "sm_Barrel.fbx")
+
+    def test_date_uses_the_files_date(self):
+        d = tempfile.mkdtemp()
+        try:
+            p = os.path.join(d, "IMG_0042.CR3")
+            open(p, "w").close()
+            stamp = 1773489600  # 2026-03-14 12:00 UTC
+            os.utime(p, (stamp, stamp))
+            day = tidy.time.strftime("%Y-%m-%d", tidy.time.localtime(stamp))
+            r = rules(pre="{date}_", find="IMG_")
+            self.assertEqual(tidy.rename_file("IMG_0042.CR3", r, p), f"{day}_0042.CR3")
+            # running it again doesn't add the date twice
+            self.assertEqual(tidy.rename_file(f"{day}_0042.CR3", r, p), f"{day}_0042.CR3")
+        finally:
+            shutil.rmtree(d)
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_workflows_are_well_formed(self):
+        ids = [w["id"] for w in tidy.WORKFLOWS]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertIn(tidy.DEFAULT_WORKFLOW, ids)
+        for w in tidy.WORKFLOWS:
+            self.assertIn(w["group"], tidy.WORKFLOW_GROUPS)
+            self.assertIn(w["folders"]["group_by"], ("similar", "prefix"))
+            if w["starter"]:
+                self.assertTrue(set(w["starter"]["rules"]) <= set(tidy.RULE_KEYS), w["id"])
+
+    def test_unknown_workflow_falls_back_to_general(self):
+        self.assertEqual(tidy.get_workflow("gone")["id"], "general")
+
+    def test_presets_are_filtered_by_workflow(self):
+        settings = {}
+        tidy.save_preset(settings, "Old one", rules(pre="A_"))          # saved before Workflows existed
+        tidy.save_preset(settings, "Mine 3D", rules(pre="B_"), "3d")
+        tidy.save_preset(settings, "Mine photo", rules(pre="C_"), "photo")
+        names = [p["name"] for p in tidy.presets_for(settings, "3d")]
+        self.assertEqual(names[0], tidy.get_workflow("3d")["starter"]["name"])  # starter comes first
+        self.assertEqual(names[1:], ["Mine 3D", "Old one"])
+        self.assertEqual([p["name"] for p in tidy.presets_for(settings, "general")], ["Old one"])
+        everything = [p["name"] for p in tidy.presets_for(settings, "general", show_all=True)]
+        self.assertTrue({"Old one", "Mine 3D", "Mine photo"} <= set(everything))
+        self.assertEqual(len([p for p in tidy.presets_for(settings, "general", True) if p.get("starter")]),
+                         len([w for w in tidy.WORKFLOWS if w["starter"]]))
+
+    def test_photo_starter_groups_by_day(self):
+        files = ["2026-03-14_0001.CR3", "2026-03-14_0001.jpg", "2026-03-14_0002.CR3", "2026-03-21_0001.CR3"]
+        f = tidy.get_workflow("photo")["folders"]
+        groups = tidy.group_similar(files, f["parts"])
+        self.assertEqual(sorted(groups), ["2026_03_14", "2026_03_21"])
+        self.assertEqual(len(groups["2026_03_14"]), 3)
+
+    def test_audio_groups_by_ucs_category(self):
+        files = ["DOORWood_Creak_RK_Lib.wav", "DOORWood_Slam_RK_Lib.wav", "FOOTGravel_Run_RK_Lib.wav"]
+        groups = tidy.group_similar(files, tidy.get_workflow("audio")["folders"]["parts"])
+        self.assertEqual(sorted(groups), ["DOORWood", "FOOTGravel_Run_RK_Lib"])

@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import time
 import tkinter as tk
 import webbrowser
 import tkinter.font as tkfont
@@ -70,8 +71,9 @@ def group_similar(paths, min_tokens=1, strip_prefixes=(), ignore_case=True):
     result = {}
     for prefix, members in groups:
         toks = list(prefix)
-        # a lone file keeps its full name minus trailing version bits
-        while len(toks) > 1 and VERSION_RE.match(toks[-1]):
+        # a lone file keeps its full name minus trailing version bits, but never fewer parts than
+        # "Shared name parts" asks for (so 2026-03-14 stays 2026_03_14 instead of 2026)
+        while len(toks) > max(1, min_tokens) and VERSION_RE.match(toks[-1]):
             toks.pop()
         name = "_".join(toks) or "Misc"
         key = name.lower() if ignore_case else name
@@ -97,15 +99,90 @@ def group_by_prefix_list(paths, prefixes):
 
 
 
+# ---------------------------------------------------------------- workflows
+# A Workflow is a set of starting suggestions for one kind of work. You pick one the first time tidy opens
+# and can switch any time with the Workflow button. Nothing is locked: it only fills in starting values
+# and decides which presets the Presets menu shows.
+#
+# To add a Workflow, add an entry to this list. That's all.
+#   id       saved in settings.json. Never change it once released.
+#   group    the heading it's listed under: "Everyday" or "Creative"
+#   blurb    one short line shown in the "Choose your Workflow" window
+#   folders  Create Folders starting values: group_by ("similar" or "prefix"), parts (shared name parts),
+#            ignore (prefixes to ignore), prefixes (for "Prefixes I choose")
+#   starter  one built-in preset, based on the most widely used naming in that field (or None).
+#            Same shape as a saved preset. {date} = the file's date.
+WORKFLOW_GROUPS = ("Everyday", "Creative")
+WORKFLOWS = [
+    {"id": "general", "name": "General", "group": "Everyday",
+     "blurb": "Blank. Set your own rules",
+     "folders": {"group_by": "similar", "parts": 1, "ignore": "", "prefixes": ""},
+     "starter": None},
+    {"id": "3d", "name": "3D Art", "group": "Creative",
+     "blurb": "Mesh, texture and material prefixes",
+     "folders": {"group_by": "similar", "parts": 1, "ignore": "SM_, SK_, T_, M_, MI_", "prefixes": ""},
+     "starter": {"name": "Type prefixes (SM_, T_, M_)",
+                 "rules": {"types": "SM_ .fbx .obj .blend .ma .mb .max, T_ .png .tga .exr .tif, M_ .mat .sbsar"}}},
+    {"id": "photo", "name": "Photography", "group": "Creative",
+     "blurb": "Date-first names, a folder per day",
+     "folders": {"group_by": "similar", "parts": 3, "ignore": "", "prefixes": ""},
+     "starter": {"name": "Date first (2026-03-14_0042)",
+                 "rules": {"pre": "{date}_", "find": "IMG_", "repl": ""}}},
+    {"id": "audio", "name": "Audio & SFX", "group": "Creative",
+     "blurb": "UCS style names, a folder per category",
+     "folders": {"group_by": "similar", "parts": 1, "ignore": "", "prefixes": ""},
+     "starter": {"name": "UCS style (add CreatorID_SourceID)",
+                 "rules": {"suf": "_CreatorID_SourceID"}}},
+]
+DEFAULT_WORKFLOW = "general"
+
+
+def get_workflow(wid):
+    """The Workflow with this id, or General if it's unknown (e.g. one that was removed)."""
+    return next((w for w in WORKFLOWS if w["id"] == wid), WORKFLOWS[0])
+
+
 # ---------------------------------------------------------------- rename logic
-RULE_KEYS = ("pre", "suf", "find", "repl")
+RULE_KEYS = ("pre", "suf", "find", "repl", "types")
+DATE_TOKEN = "{date}"  # typed into a box, becomes the file's date, like 2026-03-14
 
 
-def apply_rename(stem, r):
-    """r = dict(pre, suf, find, repl). Find/replace first, then add prefix/suffix."""
+def parse_type_prefixes(text):
+    """'SM_ .fbx .obj, T_ .png' -> {'.fbx': 'SM_', '.obj': 'SM_', '.png': 'T_'}.
+    Each comma-separated group is a prefix followed by the file types it goes on."""
+    out = {}
+    for group in (text or "").split(","):
+        parts = group.split()
+        if len(parts) < 2:
+            continue
+        for ext in parts[1:]:
+            ext = ext.lower() if ext.startswith(".") else "." + ext.lower()
+            out.setdefault(ext, parts[0])
+    return out
+
+
+def file_date(path):
+    """The file's last-modified date as 2026-03-14 (cameras and recorders set it when the file is made)."""
+    try:
+        return time.strftime("%Y-%m-%d", time.localtime(os.path.getmtime(path)))
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def apply_rename(stem, r, date=None, ext=""):
+    """r = dict(pre, suf, find, repl, types). Find/replace first, then the prefix for the file type,
+    then add prefix/suffix. {date} becomes `date` (today if none is given)."""
+    date = date or time.strftime("%Y-%m-%d")
+
+    def fill(text):
+        return (text or "").replace(DATE_TOKEN, date)
+
     if r.get("find"):
-        stem = re.sub(re.escape(r["find"]), lambda _m: r.get("repl", ""), stem, flags=re.IGNORECASE)
-    pre, suf = r.get("pre", ""), r.get("suf", "")
+        stem = re.sub(re.escape(r["find"]), lambda _m: fill(r.get("repl", "")), stem, flags=re.IGNORECASE)
+    type_pre = parse_type_prefixes(r.get("types", "")).get(ext.lower()) if ext else None
+    if type_pre and not stem.lower().startswith(type_pre.lower()):
+        stem = type_pre + stem
+    pre, suf = fill(r.get("pre", "")), fill(r.get("suf", ""))
     if pre and not stem.startswith(pre):
         stem = pre + stem
     if suf and not stem.endswith(suf):
@@ -127,9 +204,10 @@ def safe_name(name, fallback):
     return name or fallback
 
 
-def rename_file(filename, r):
+def rename_file(filename, r, path=None):
+    """path (optional) is where the file is now, so {date} can use the file's own date."""
     stem, ext = os.path.splitext(filename)
-    new = apply_rename(stem, r) or stem
+    new = apply_rename(stem, r, file_date(path) if path else None, ext) or stem
     if new == stem:
         return filename
     return safe_name(new + ext, filename)
@@ -407,6 +485,8 @@ def setup_theme(root):
     s.layout("Ghost.TButton", button_layout("Round.ghost"))
     s.layout("Tab.TButton", button_layout("Round.tab"))
     s.layout("Seg.TButton", button_layout("Round.tab"))
+    s.layout("Tile.TButton", button_layout("Round.btn_cd"))     # Choose your Workflow tiles
+    s.layout("TileOn.TButton", button_layout("Round.acc_cd"))
 
     el("Round.entry", "entry_n", [("focus", "entry_f")], border=7)
     s.layout("TEntry", [("Round.entry", {"sticky": "nsew", "children": [
@@ -477,11 +557,15 @@ def set_theme(root, mode):
             ("CardAccent.TButton", C["card"], C["on_accent"], (F, 10, "bold"), (20, 8)),
             ("Ghost.TButton", C["card"], C["muted"], (F, 10), (10, 5)),
             ("Tab.TButton", C["bg"], C["muted"], (F, 10, "bold"), (20, 7)),
-            ("Seg.TButton", C["bg"], C["muted"], (F, 9, "bold"), (12, 5))):
+            ("Seg.TButton", C["bg"], C["muted"], (F, 9, "bold"), (12, 5)),
+            ("Tile.TButton", C["card"], C["text"], (F, 10), (18, 12)),
+            ("TileOn.TButton", C["card"], C["on_accent"], (F, 10, "bold"), (18, 12))):
         s.configure(style, background=behind, foreground=fg, font=font, padding=pad,
                     borderwidth=0, focusthickness=0, relief="flat")
         s.map(style, background=[("active", behind), ("pressed", behind)])
     s.map("TButton", background=[("active", C["bg"]), ("pressed", C["bg"])], foreground=[("disabled", C["muted"])])
+    for style in ("Tile.TButton", "TileOn.TButton"):
+        s.configure(style, anchor="w", justify="left")
     s.map("Ghost.TButton", background=[("active", C["card"]), ("pressed", C["card"])],
           foreground=[("active", C["yellow"])])
     for style in ("Tab.TButton", "Seg.TButton"):
@@ -557,7 +641,8 @@ def round_corners(win):
 
 class PopupMenu(tk.Toplevel):
     """A dropdown in tidy's own style (the standard Windows menu looks out of place).
-    items: (label, on_click, on_delete or None). footer: (label, on_click) shown under a line."""
+    items: (label, on_click, on_delete or None). An item with no on_click is a muted heading.
+    footer: (label, on_click) shown under a line."""
 
     def __init__(self, anchor, items, empty_text="", footer=None, width=280):
         super().__init__(anchor)
@@ -597,8 +682,8 @@ class PopupMenu(tk.Toplevel):
             for w in clickable:
                 w.bind("<Button-1>", lambda _e: self.pick(on_click))
 
-        for item in items:  # (label, on_click, on_delete[, image[, checked]])
-            row(*item)
+        for item in items:  # (label, on_click, on_delete[, image[, checked]]); no on_click = a heading
+            row(*item, muted=item[1] is None)
         if not items and empty_text:
             row(empty_text, None, muted=True)
         if footer:
@@ -642,9 +727,11 @@ class PopupMenu(tk.Toplevel):
 class RuleBox:
     """Add prefix / Add suffix / Find & replace fields, inside a card."""
 
-    def __init__(self, parent, title, on_change, hint=None):
+    def __init__(self, parent, title, on_change, hint=None, show_types=False):
         body = card(parent, title, hint)
-        self.vars = {k: tk.StringVar() for k in RULE_KEYS}
+        # "Prefix by file type" only makes sense for files, so only the Rename Files tab shows it
+        keys = RULE_KEYS if show_types else tuple(k for k in RULE_KEYS if k != "types")
+        self.vars = {k: tk.StringVar() for k in keys}
         rows = [(("Add prefix", "pre"), ("Add suffix", "suf")),
                 (("Find", "find"), ("Replace with", "repl"))]
         for r, pair in enumerate(rows):
@@ -652,6 +739,11 @@ class RuleBox:
                 ttk.Label(body, text=label, style="Card.TLabel").grid(row=r, column=c * 2, sticky="w",
                                                                     padx=(0 if c == 0 else 18, 8), pady=4)
                 ttk.Entry(body, textvariable=self.vars[key], width=26).grid(row=r, column=c * 2 + 1, sticky="we", pady=4)
+        if show_types:
+            ttk.Label(body, text="Prefix by type", style="Card.TLabel").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=4)
+            ttk.Entry(body, textvariable=self.vars["types"]).grid(row=2, column=1, columnspan=3, sticky="we", pady=4)
+            ttk.Label(body, text="Example:  SM_ .fbx .obj, T_ .png .tga   Files that already start with the prefix are skipped.",
+                      style="CardHint.TLabel").grid(row=3, column=1, columnspan=3, sticky="w")
         body.columnconfigure(1, weight=1)
         body.columnconfigure(3, weight=1)
         ttk.Button(body, text="Clear", width=6, style="Ghost.TButton", command=self.clear).grid(row=0, column=4, padx=(12, 0))
@@ -668,15 +760,21 @@ class RuleBox:
             v.set("")
 
     def set(self, rules):
+        """Fill the boxes from a preset. Boxes the preset doesn't mention are emptied."""
         for k, v in self.vars.items():
             v.set(rules.get(k, ""))
 
     # ---- presets: rename setups you save yourself, kept in tidy's settings file on this computer
     def show_presets(self):
         app = self.preset_btn.winfo_toplevel()
-        presets = app.settings.get("presets", [])
-        items = [(p["name"], lambda p=p: self.set(p.get("rules", {})),
-                  lambda n=p["name"]: self.delete_preset(n)) for p in presets]
+        presets = presets_for(app.settings, app.workflow, app.settings.get("show_all_presets", False))
+        items = []
+        for p in presets:
+            label = ("★  " if p.get("starter") else "") + p["name"]
+            if p.get("workflow") and p["workflow"] != app.workflow:
+                label += "   ·  " + get_workflow(p["workflow"])["name"]
+            items.append((label, lambda p=p: self.set(p.get("rules", {})),
+                          None if p.get("starter") else (lambda n=p["name"]: self.delete_preset(n))))
         PopupMenu(self.preset_btn, items, empty_text="No presets yet",
                   footer=("＋  Save these settings as a preset...", self.save_preset))
 
@@ -692,7 +790,7 @@ class RuleBox:
         if d.result.lower() in (n.lower() for n in preset_names(app.settings)):
             if not messagebox.askyesno("Replace preset", f'A preset called "{d.result}" already exists. Replace it?'):
                 return
-        save_preset(app.settings, d.result, rules)
+        save_preset(app.settings, d.result, rules, app.workflow)
         save_settings(app.settings)
         app.status.config(text=f'Saved preset "{d.result}"', style="Muted.TLabel")
 
@@ -815,6 +913,72 @@ class TextDialog(tk.Toplevel):
     def ok(self):
         self.result = self.var.get().strip()
         self.destroy()
+
+
+class WorkflowDialog(tk.Toplevel):
+    """'Choose your Workflow': shown the first time tidy opens. Built from WORKFLOWS, so new ones appear here."""
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.choice = app.workflow
+        self.tiles = {}
+        self.title("Choose your Workflow")
+        self.configure(bg=C["card"])
+        self.resizable(False, False)
+        self.transient(app)
+        F = app.F
+        body = tk.Frame(self, bg=C["card"], padx=28, pady=24)
+        body.pack(fill="both", expand=True)
+        tk.Label(body, text="Choose your Workflow", bg=C["card"], fg=C["text"], font=(F, 16, "bold"),
+                 anchor="w").pack(fill="x")
+        tk.Label(body, text="Pick what you work on and tidy starts with suggestions that fit. Nothing is locked: "
+                            "switch any time with the Workflow button at the top.",
+                 bg=C["card"], fg=C["muted"], font=(F, 10), anchor="w", justify="left", wraplength=620
+                 ).pack(fill="x", pady=(4, 14))
+        # an even grid, two per row, in the order of WORKFLOWS. Tiles are tidy's own rounded buttons:
+        # the chosen one turns blue like the selected tab.
+        grid = tk.Frame(body, bg=C["card"])
+        grid.pack(fill="x")
+        cols = 2
+        for i, w in enumerate(WORKFLOWS):
+            r, c = divmod(i, cols)
+            tile = ttk.Button(grid, text=f"{w['name']}\n{w['blurb']}", style="Tile.TButton", takefocus=False,
+                              command=lambda i=w["id"]: self.pick(i))
+            tile.grid(row=r, column=c, sticky="nsew", padx=(0 if c == 0 else 5, 5 if c < cols - 1 else 0), pady=5)
+            tile.bind("<Double-Button-1>", lambda _e, i=w["id"]: (self.pick(i), self.ok()))
+            self.tiles[w["id"]] = tile
+        for c in range(cols):
+            grid.columnconfigure(c, weight=1, uniform="col", minsize=300)
+        foot = tk.Frame(body, bg=C["card"])
+        foot.pack(fill="x", pady=(18, 0))
+        ttk.Button(foot, text="Continue", style="CardAccent.TButton", command=self.ok).pack(side="right")
+        ttk.Button(foot, text="Skip", style="Ghost.TButton", command=self.skip).pack(side="right", padx=(0, 8))
+        self.pick(self.choice)
+        self.bind("<Return>", lambda _e: self.ok())
+        self.bind("<Escape>", lambda _e: self.skip())
+        self.protocol("WM_DELETE_WINDOW", self.skip)
+        self.update_idletasks()
+        x = app.winfo_rootx() + (app.winfo_width() - self.winfo_width()) // 2
+        y = app.winfo_rooty() + (app.winfo_height() - self.winfo_height()) // 3
+        self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        round_corners(self)
+        self.grab_set()
+        self.focus_force()
+
+    def pick(self, wid):
+        self.choice = wid
+        for i, tile in self.tiles.items():
+            tile.configure(style="TileOn.TButton" if i == wid else "Tile.TButton")
+
+    def ok(self):
+        self.destroy()
+        self.app.set_workflow(self.choice)
+
+    def skip(self):
+        """Skipping keeps General, and tidy won't ask again."""
+        self.destroy()
+        self.app.set_workflow(DEFAULT_WORKFLOW)
 
 
 class AboutDialog(tk.Toplevel):
@@ -1081,7 +1245,8 @@ class RenameFilesTab(Tab):
 
     def build(self):
         self.picker = FilePicker(self, self.load)
-        self.rules = RuleBox(self, "Rename", self.schedule_refresh, hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx.  Characters Windows doesn't allow become _")
+        self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_types=True,
+                             hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx.  {date} = the file's date.")
         body = card(self, "Preview", "Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.", fill="both", expand=True)
         frame, self.tree = make_tree(body, ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
         frame.pack(fill="both", expand=True)
@@ -1105,7 +1270,7 @@ class RenameFilesTab(Tab):
                 t.insert("", "end", iid="F::" + p, text="  " + old, values=(MISSING, os.path.dirname(p)),
                                  tags=tags_for(i, missing=True))
                 continue
-            new = rename_file(old, r)
+            new = rename_file(old, r, p)
             if new != old:
                 self.plan.append((p, os.path.join(os.path.dirname(p), new)))
             t.insert("", "end", iid="F::" + p, text="  " + old,
@@ -1170,7 +1335,7 @@ class RenameFoldersTab(Tab):
                 t.insert("", "end", iid="D::" + p, text="  📁  " + old, values=(MISSING, os.path.dirname(p)),
                                  tags=tags_for(i, missing=True))
                 continue
-            new = safe_folder_name(apply_rename(old, r) or old)
+            new = safe_folder_name(apply_rename(old, r, file_date(p)) or old)
             if new != old:
                 self.plan.append((p, os.path.join(os.path.dirname(p), new)))
             t.insert("", "end", iid="D::" + p, text="  📁  " + old,
@@ -1213,7 +1378,7 @@ class CreateFoldersTab(Tab):
         ttk.Label(step, textvariable=self.min_tokens, width=3, anchor="center", style="Card.TLabel").pack(side="left")
         ttk.Button(step, text="+", width=2, style="Card.TButton", command=lambda: self.step(1)).pack(side="left")
         ttk.Label(g, text="Ignore prefixes", style="Card.TLabel").grid(row=2, column=0, sticky="w", padx=(26, 8), pady=2)
-        self.strip_var = tk.StringVar(value="SM_, SK_, T_, M_, MI_")
+        self.strip_var = tk.StringVar()
         ttk.Entry(g, textvariable=self.strip_var).grid(row=2, column=1, sticky="we", pady=3)
         ttk.Radiobutton(g, text="Prefixes I choose", variable=self.mode, value="prefix",
                         command=self.refresh).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
@@ -1221,6 +1386,7 @@ class CreateFoldersTab(Tab):
         self.prefix_list_var = tk.StringVar()
         ttk.Entry(g, textvariable=self.prefix_list_var).grid(row=4, column=1, sticky="we", pady=3)
         g.columnconfigure(1, weight=1)
+        self.apply_workflow(get_workflow(self.app.workflow))
         for v in (self.strip_var, self.prefix_list_var):
             v.trace_add("write", lambda *_: self.schedule_refresh())
 
@@ -1256,6 +1422,15 @@ class CreateFoldersTab(Tab):
         frame.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", self.rename_folder)
         self.tree.bind("<Delete>", self.drop_selected)
+
+    def apply_workflow(self, wf):
+        """Fill the Group by box with the Workflow's starting values."""
+        f = wf["folders"]
+        self.mode.set(f.get("group_by", "similar"))
+        self.min_tokens.set(f.get("parts", 1))
+        self.strip_var.set(f.get("ignore", ""))
+        self.prefix_list_var.set(f.get("prefixes", ""))
+        self.refresh()
 
     def step(self, d):
         self.min_tokens.set(min(6, max(1, self.min_tokens.get() + d)))
@@ -1316,7 +1491,7 @@ class CreateFoldersTab(Tab):
                     t.insert(node, "end", iid="F::" + p, text=old, values=(MISSING, ""),
                                      tags=tags_for(i, missing=True))
                     continue
-                new = rename_file(old, frules) if frules else old
+                new = rename_file(old, frules, p) if frules else old
                 dst = os.path.join(self.dest_dir or os.path.dirname(p), fname, new)
                 self.plan.append((p, dst))
                 t.insert(node, "end", iid="F::" + p, text=old, values=(new if new != old else "", ""),
@@ -1373,12 +1548,26 @@ def preset_names(settings):
     return [p["name"] for p in settings.get("presets", [])]
 
 
-def save_preset(settings, name, rules):
+def save_preset(settings, name, rules, workflow=None):
     """Add a preset, or replace the one with the same name (ignoring case). Kept in name order.
-    Each preset is {"name": ..., "rules": {pre, suf, find, repl}}; more fields can be added later."""
+    Each preset is {"name": ..., "rules": {pre, suf, find, repl, types}, "workflow": id}.
+    Presets saved before Workflows existed have no "workflow" and show up in every Workflow."""
     presets = [p for p in settings.get("presets", []) if p["name"].lower() != name.lower()]
-    presets.append({"name": name, "rules": {k: rules.get(k, "") for k in RULE_KEYS}})
+    entry = {"name": name, "rules": {k: rules.get(k, "") for k in RULE_KEYS}}
+    if workflow:
+        entry["workflow"] = workflow
+    presets.append(entry)
     settings["presets"] = sorted(presets, key=lambda p: p["name"].lower())
+
+
+def presets_for(settings, workflow, show_all=False):
+    """What the Presets menu lists: the Workflow's built-in starter first, then your own presets saved in
+    this Workflow (plus older ones saved before Workflows existed). show_all lists every Workflow's."""
+    current = get_workflow(workflow)
+    flows = [current] + [w for w in WORKFLOWS if w is not current] if show_all else [current]
+    out = [dict(w["starter"], starter=True, workflow=w["id"]) for w in flows if w.get("starter")]
+    out += [p for p in settings.get("presets", []) if show_all or p.get("workflow") in (None, current["id"])]
+    return out
 
 
 def delete_preset(settings, name):
@@ -1409,6 +1598,7 @@ class App(tk.Tk):
         set_theme(self, self.mode)
         self.iconphoto(True, *[self.logo_imgs[k] for k in ("256", "64", "32", "16")])
         self.undo_log = []  # (src, dst, was_copy)
+        self.workflow = get_workflow(self.settings.get("workflow", DEFAULT_WORKFLOW))["id"]
 
         head = ttk.Frame(self, padding=(22, 16, 22, 6))
         head.pack(fill="x")
@@ -1417,6 +1607,10 @@ class App(tk.Tk):
         ttk.Label(head, text="Rename files and folders, or sort files into folders",
                   style="Sub.TLabel").pack(side="left", padx=14, pady=(6, 0))
 
+        # Workflow switch at the far right: change it any time
+        self.workflow_btn = ttk.Button(head, style="Accent.TButton", takefocus=False, command=self.show_workflows)
+        self.workflow_btn.pack(side="right", padx=(10, 0))
+        self.mark_workflow()
         # Theme: one icon button that opens System / Light / Dark (remembered between runs)
         self.theme_btn = ttk.Button(head, text="▾", compound="left", takefocus=False, width=2,
                                     command=self.show_theme_menu)
@@ -1459,6 +1653,38 @@ class App(tk.Tk):
             self.status.config(text="Ready. Tip: you can drag files or folders onto this window")
         # re-check files whenever you come back to the window (e.g. after renaming in Explorer)
         self.bind("<Activate>", self.on_activate)
+        if "workflow" not in self.settings:  # first time tidy opens: ask what you work on
+            self.after(300, lambda: WorkflowDialog(self))
+
+    # ---- workflows
+    def mark_workflow(self):
+        self.workflow_btn.config(text=f"Workflow:  {get_workflow(self.workflow)['name']}   ▾")
+
+    def show_workflows(self):
+        items = []
+        for group in WORKFLOW_GROUPS:
+            flows = [w for w in WORKFLOWS if w["group"] == group]
+            if flows:
+                items.append((group.upper(), None, None))
+                items += [(w["name"], lambda w=w: self.set_workflow(w["id"]), None, None, w["id"] == self.workflow)
+                          for w in flows]
+        show_all = self.settings.get("show_all_presets", False)
+        PopupMenu(self.workflow_btn, items, width=300,
+                  footer=(("☑" if show_all else "☐") + "  Show presets from all Workflows", self.toggle_all_presets))
+
+    def set_workflow(self, wid):
+        wf = get_workflow(wid)
+        self.workflow = wf["id"]
+        self.settings["workflow"] = wf["id"]
+        save_settings(self.settings)
+        self.mark_workflow()
+        self.create_tab.apply_workflow(wf)
+        self.status.config(text=f"Workflow: {wf['name']}.  Presets and Create Folders suggestions updated.",
+                           style="Muted.TLabel")
+
+    def toggle_all_presets(self):
+        self.settings["show_all_presets"] = not self.settings.get("show_all_presets", False)
+        save_settings(self.settings)
 
     def on_drop(self, paths):
         """Files or folders were dropped on the window: add them to the tab that's showing."""
