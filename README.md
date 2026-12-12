@@ -1,10 +1,14 @@
+<img src="assets/logo_dark.png" width="96" alt="tidy logo">
+
 # tidy
 
 A program to rename and organize selected files and folders on your computer.
 
 Rename files and folders in bulk, or sort files into folders by name. Built for organizing 3D and game-art assets (meshes, textures, source files), but it works on any files.
 
-![tidy screenshot](screenshot.png)
+| Dark | Light |
+|---|---|
+| ![tidy in dark mode](assets/screenshot_dark.png) | ![tidy in light mode](assets/screenshot_light.png) |
 
 ## Download
 
@@ -30,6 +34,7 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 - Move or copy, choose where the folders go, and rename the folders as they're made
 
 **Everywhere**
+- **View:** System, Light or Dark (top right). System follows your Windows or Mac setting. Your choice is remembered
 - Files that were moved, renamed or deleted outside the app show in red and are skipped
 - The list clears after each run
 - **Undo Last Action** puts everything back
@@ -58,4 +63,6 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 | `build_exe.bat` | One-click Windows .exe build (uses PyInstaller) |
 | `VERSION` | The current version. Changing it publishes a new release |
 | `.github/workflows/release.yml` | Builds `tidy.exe` on GitHub and publishes it as a Release whenever `VERSION` changes |
-| `tools/make_images.py` | Regenerates the rounded UI images embedded in `tidy.py` (needs Pillow) |
+| `assets/` | Logo (light and dark), `tidy.ico` for the exe, screenshots |
+| `tools/make_logo.py` | Draws the logo and `tidy.ico` (needs cairocffi) |
+| `tools/make_images.py` | Regenerates the rounded UI pieces and logos embedded in `tidy.py` from the colors in `PALETTES` (needs Pillow + cairocffi) |

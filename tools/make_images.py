@@ -1,81 +1,145 @@
-# Builds the rounded UI pieces as small PNGs and prints them as a Python dict.
-import base64, io
+"""Regenerates the images embedded in tidy.py: the rounded UI pieces and the logo, for dark and light mode.
+
+Run from the repo folder:   python tools/make_images.py
+Needs:  pip install pillow cairocffi
+
+It reads the colors from PALETTES in tidy.py, so change colors there, then run this.
+It rewrites the block between the ">>> generated" and "<<< generated" lines in tidy.py.
+"""
+import ast
+import base64
+import io
+import os
+import re
+import sys
+
 from PIL import Image, ImageDraw
 
-S = 4  # supersample
-C = {"bg": "#17181c", "card": "#212329", "field": "#2b2e36", "hover": "#353945", "border": "#3a3e4a",
-     "accent": "#8b7cf6", "accent2": "#a294ff", "accent_dim": "#5b4fc4"}
+HERE = os.path.dirname(os.path.abspath(__file__))
+TIDY = os.path.join(HERE, "..", "tidy.py")
+sys.path.insert(0, HERE)
+import make_logo  # noqa: E402
+
+S = 4  # draw 4x bigger, then shrink, for smooth edges
+
+
+def read_palettes():
+    src = open(TIDY, encoding="utf-8").read()
+    m = re.search(r"^PALETTES = (\{.*?^\})", src, re.S | re.M)
+    return ast.literal_eval(m.group(1))
+
 
 def rgba(h, a=255):
-    h = h.lstrip("#"); return tuple(int(h[i:i+2], 16) for i in (0, 2, 4)) + (a,)
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) + (a,)
 
-def finish(im, w, h):
-    return im.resize((w, h), Image.LANCZOS)
 
 def rrect(w, h, r, fill, ring=None, ring_w=1.5):
-    im = Image.new("RGBA", (w*S, h*S), (0, 0, 0, 0))
+    im = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     if fill:
-        d.rounded_rectangle([0, 0, w*S-1, h*S-1], r*S, fill=rgba(fill))
+        d.rounded_rectangle([0, 0, w * S - 1, h * S - 1], r * S, fill=rgba(fill))
     if ring:
-        d.rounded_rectangle([0, 0, w*S-1, h*S-1], r*S, outline=rgba(ring), width=int(ring_w*S))
-    return finish(im, w, h)
+        d.rounded_rectangle([0, 0, w * S - 1, h * S - 1], r * S, outline=rgba(ring), width=int(ring_w * S))
+    return im.resize((w, h), Image.LANCZOS)
+
 
 def check(on, fill, ring):
     w, h, b = 24, 18, 16
-    im = Image.new("RGBA", (w*S, h*S), (0, 0, 0, 0))
+    im = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     y0 = (h - b) // 2 * S
-    box = [0, y0, b*S-1, y0 + b*S-1]
-    d.rounded_rectangle(box, 4*S, fill=rgba(fill), outline=rgba(ring) if ring else None, width=S if ring else 0)
+    d.rounded_rectangle([0, y0, b * S - 1, y0 + b * S - 1], 4 * S, fill=rgba(fill),
+                        outline=rgba(ring) if ring else None, width=S if ring else 0)
     if on:
-        pts = [(4*S, y0+8.5*S), (7*S, y0+11.5*S), (12*S, y0+5*S)]
-        d.line(pts, fill=(255, 255, 255, 255), width=int(2*S), joint="curve")
-    return finish(im, w, h)
+        pts = [(4 * S, y0 + 8.5 * S), (7 * S, y0 + 11.5 * S), (12 * S, y0 + 5 * S)]
+        d.line(pts, fill=(255, 255, 255, 255), width=int(2 * S), joint="curve")
+    return im.resize((w, h), Image.LANCZOS)
+
 
 def radio(on, fill, ring):
     w, h, b = 24, 18, 16
-    im = Image.new("RGBA", (w*S, h*S), (0, 0, 0, 0))
+    im = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     y0 = (h - b) // 2 * S
-    d.ellipse([0, y0, b*S-1, y0+b*S-1], fill=rgba(fill), outline=rgba(ring) if ring else None, width=S if ring else 0)
+    d.ellipse([0, y0, b * S - 1, y0 + b * S - 1], fill=rgba(fill),
+              outline=rgba(ring) if ring else None, width=S if ring else 0)
     if on:
-        c, rr = b*S/2, 3.2*S
-        d.ellipse([c-rr, y0+c-rr, c+rr, y0+c+rr], fill=(255, 255, 255, 255))
-    return finish(im, w, h)
+        c, rr = b * S / 2, 3.2 * S
+        d.ellipse([c - rr, y0 + c - rr, c + rr, y0 + c + rr], fill=(255, 255, 255, 255))
+    return im.resize((w, h), Image.LANCZOS)
+
 
 def on(im, bg):
-    """Blend onto a known background so the image is solid (much faster for Tk to draw)."""
+    """Blend onto the color behind it so the image is solid (much faster for Tk to draw)."""
     base = Image.new("RGBA", im.size, rgba(bg))
     return Image.alpha_composite(base, im).convert("RGB")
 
-shapes = {
-    "btn_n": rrect(24, 24, 8, C["field"]), "btn_h": rrect(24, 24, 8, C["hover"]), "btn_p": rrect(24, 24, 8, C["border"]),
-    "acc_n": rrect(24, 24, 8, C["accent"]), "acc_h": rrect(24, 24, 8, C["accent2"]), "acc_p": rrect(24, 24, 8, C["accent_dim"]),
-}
-imgs = {"card": on(rrect(40, 40, 12, C["card"]), C["bg"])}
-for k, im in shapes.items():
-    imgs[k + "_bg"] = on(im, C["bg"])      # sitting on the window
-    imgs[k + "_cd"] = on(im, C["card"])    # sitting on a panel
-imgs.update({
-    "ghost_n": on(rrect(24, 24, 8, None), C["card"]), "ghost_h": on(rrect(24, 24, 8, C["hover"]), C["card"]),
-    "entry_n": on(rrect(24, 24, 7, C["field"]), C["card"]),
-    "entry_f": on(rrect(24, 24, 7, C["field"], ring=C["accent"]), C["card"]),
-    "pill": on(rrect(24, 24, 11, C["field"]), C["bg"]),
-    "tab_n": on(rrect(24, 24, 9, None), C["bg"]), "tab_h": on(rrect(24, 24, 9, C["field"]), C["bg"]),
-    "tab_s": on(rrect(24, 24, 9, C["accent"]), C["bg"]),
-})
-for bgname in ("card", "bg"):
-    sfx = "" if bgname == "card" else "_bg"
-    imgs["chk_off" + sfx] = on(check(False, C["field"], C["border"]), C[bgname])
-    imgs["chk_hov" + sfx] = on(check(False, C["hover"], C["border"]), C[bgname])
-    imgs["chk_on" + sfx] = on(check(True, C["accent"], None), C[bgname])
-    imgs["rad_off" + sfx] = on(radio(False, C["field"], C["border"]), C[bgname])
-    imgs["rad_hov" + sfx] = on(radio(False, C["hover"], C["border"]), C[bgname])
-    imgs["rad_on" + sfx] = on(radio(True, C["accent"], None), C[bgname])
 
-print("IMG = {")
-for k, im in imgs.items():
-    buf = io.BytesIO(); im.save(buf, "PNG", optimize=True)
-    print(f'    "{k}": "{base64.b64encode(buf.getvalue()).decode()}",')
-print("}")
+def pieces(P):
+    ring = P["entry_ring"] or None
+    out = {"card": on(rrect(40, 40, 12, P["card"]), P["bg"])}
+    shapes = {
+        "btn_n": rrect(24, 24, 8, P["field"], ring), "btn_h": rrect(24, 24, 8, P["hover"], ring),
+        "btn_p": rrect(24, 24, 8, P["border"]),
+        "acc_n": rrect(24, 24, 8, P["accent"]), "acc_h": rrect(24, 24, 8, P["accent2"]),
+        "acc_p": rrect(24, 24, 8, P["accent_dim"]),
+    }
+    for k, im in shapes.items():
+        out[k + "_bg"] = on(im, P["bg"])     # button sitting on the window
+        out[k + "_cd"] = on(im, P["card"])   # button sitting on a panel
+    out.update({
+        "ghost_n": on(rrect(24, 24, 8, None), P["card"]),
+        "ghost_h": on(rrect(24, 24, 8, P["hover"]), P["card"]),
+        "entry_n": on(rrect(24, 24, 7, P["field"], ring), P["card"]),
+        "entry_f": on(rrect(24, 24, 7, P["field"], P["accent"]), P["card"]),
+        "pill": on(rrect(24, 24, 11, P["pill"], ring), P["bg"]),
+        "tab_n": on(rrect(24, 24, 9, None), P["bg"]),
+        "tab_h": on(rrect(24, 24, 9, P["tab_hover"]), P["bg"]),
+        "tab_s": on(rrect(24, 24, 9, P["accent"]), P["bg"]),
+    })
+    for where, sfx in (("card", ""), ("bg", "_bg")):
+        out["chk_off" + sfx] = on(check(False, P["field"], P["border"]), P[where])
+        out["chk_hov" + sfx] = on(check(False, P["hover"], P["border"]), P[where])
+        out["chk_on" + sfx] = on(check(True, P["accent"], None), P[where])
+        out["rad_off" + sfx] = on(radio(False, P["field"], P["border"]), P[where])
+        out["rad_hov" + sfx] = on(radio(False, P["hover"], P["border"]), P[where])
+        out["rad_on" + sfx] = on(radio(True, P["accent"], None), P[where])
+    return out
+
+
+def b64(im):
+    buf = io.BytesIO()
+    im.save(buf, "PNG", optimize=True)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def main():
+    palettes = read_palettes()
+    lines = ["# >>> generated by tools/make_images.py (rounded UI pieces and logos) - do not edit by hand", "IMG = {"]
+    for mode, P in palettes.items():
+        lines.append(f'    "{mode}": {{')
+        for k, im in pieces(P).items():
+            lines.append(f'        "{k}": "{b64(im)}",')
+        lines.append("    },")
+    lines.append("}")
+    # logos: header (40px) and window/taskbar icons
+    lines.append("LOGO = {")
+    for mode in palettes:
+        lines.append(f'    "{mode}": {{')
+        for size in (16, 32, 40, 64, 256):
+            data = base64.b64encode(make_logo.png(mode, size)).decode()
+            lines.append(f'        "{size}": "{data}",')
+        lines.append("    },")
+    lines.append("}")
+    lines.append("# <<< generated")
+    block = "\n".join(lines)
+
+    src = open(TIDY, encoding="utf-8").read()
+    src = re.sub(r"# >>> generated by tools/make_images\.py.*?# <<< generated", lambda _m: block, src, flags=re.S)
+    open(TIDY, "w", encoding="utf-8").write(src)
+    print(f"updated images in tidy.py ({len(block) // 1024} KB)")
+
+
+if __name__ == "__main__":
+    main()

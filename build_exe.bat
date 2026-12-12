@@ -32,7 +32,7 @@ if errorlevel 1 (
 )
 
 echo  [2/3] Building the exe (this takes about a minute)...
-python -m PyInstaller --onefile --windowed --clean --noconfirm --name "tidy" tidy.py >build_log.txt 2>&1
+python -m PyInstaller --onefile --windowed --clean --noconfirm --name "tidy" --icon "assets\tidy.ico" tidy.py >build_log.txt 2>&1
 if errorlevel 1 (
     echo  Build failed. Send build_log.txt to Claude.
     pause

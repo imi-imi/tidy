@@ -25,7 +25,7 @@ jobs:
       - name: Build the exe
         run: |
           python -m pip install --upgrade pyinstaller
-          python -m PyInstaller --onefile --windowed --clean --noconfirm --name tidy tidy.py
+          python -m PyInstaller --onefile --windowed --clean --noconfirm --name tidy --icon assets/tidy.ico tidy.py
 
       - name: Keep a copy on the run page
         uses: actions/upload-artifact@v4
