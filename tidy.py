@@ -328,7 +328,7 @@ PALETTES = {
         "yellow": "#d97706", "green": "#15803d", "red": "#dc2626",
         "stripe": "#f7f9fc", "sel": "#2563eb", "pill": "#ffffff", "entry_ring": "#d5dce8", "tab_hover": "#e2e7f0",
     },
-    "grey": {  # deep slate: a blue-gray between light and dark
+    "grey": {  # "Deep Slate" in the menu (key stays "grey" so saved settings keep working)
         "bg": "#1e2633", "card": "#283244", "field": "#334057", "hover": "#3d4b63", "border": "#475672",
         "text": "#eef2f8", "muted": "#a3b1c6",
         "accent": "#3b82f6", "accent2": "#7cb4fb", "accent_dim": "#2563eb", "on_accent": "#ffffff",
@@ -1876,7 +1876,7 @@ class App(tk.Tk):
 
     def show_theme_menu(self):
         items = [(label, lambda k=key: self.set_view(k), None, self.round_imgs["ico_" + key], key == self.view)
-                 for key, label in (("system", "System"), ("light", "Light"), ("grey", "Grey"), ("dark", "Dark"))]
+                 for key, label in (("system", "System"), ("light", "Light"), ("grey", "Deep Slate"), ("dark", "Dark"))]
         PopupMenu(self.theme_btn, items, width=170)
 
     def show_tab(self, i):
