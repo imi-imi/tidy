@@ -24,7 +24,7 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 
 Hi, I'm Mimi and I work as a 3D Artist. I created tidy as a tool to organize my own work when packaging or organizing assets. This tool helps you bulk rename, create folders, and keep your folders clean.
 
-tidy is free to use.
+tidy is free to use under the [MIT license](LICENSE).
 
 ## Features
 
@@ -77,3 +77,7 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 | `assets/` | Logo (light and dark), `tidy.ico` for the exe, screenshots |
 | `tools/make_logo.py` | Draws the logo and `tidy.ico` (needs cairocffi) |
 | `tools/make_images.py` | Regenerates the rounded UI pieces and logos embedded in `tidy.py` from the colors in `PALETTES` (needs Pillow + cairocffi) |
+
+## License
+
+[MIT](LICENSE). Free to use, share and change, as long as the copyright notice stays with it. It comes with no warranty.
