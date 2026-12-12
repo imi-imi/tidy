@@ -24,7 +24,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail   # GitHub runs bash with -e; turn it off so errors get reported below
           # run a command; if it fails, report its exact output as an error annotation and stop
           run() { out=$("$@" 2>&1); rc=$?; echo "$out"; if [ $rc -ne 0 ]; then echo "::error::[$*] ${out//$'\n'/ | }"; exit 1; fi; }
           notes() { git log -1 --format=%B "$1" | grep -v -e '^Co-Authored-By:' -e '^Claude-Session:' || true; }
