@@ -147,6 +147,27 @@ class ClashTests(unittest.TestCase):
         self.assertEqual(self.check(["Rock.fbx"], [("Rock.fbx", "Rock_LOD0.fbx")]), {})
 
 
+class UpdateCheckTests(unittest.TestCase):
+    def test_versions(self):
+        self.assertEqual(tidy.version_tuple("v1.3.1"), (1, 3, 1))
+        self.assertTrue(tidy.newer_release(("1.4.0", "u"), "1.3.1"))
+        self.assertTrue(tidy.newer_release(("1.3.10", "u"), "1.3.9"))
+        self.assertIsNone(tidy.newer_release(("1.3.1", "u"), "1.3.1"))
+        self.assertIsNone(tidy.newer_release(("1.2.0", "u"), "1.3.1"))
+        self.assertIsNone(tidy.newer_release(None, "1.3.1"))
+
+    def test_offline_is_silent(self):
+        import urllib.request
+        real = urllib.request.urlopen
+        def fail(*a, **k):
+            raise OSError("no network")
+        urllib.request.urlopen = fail
+        try:
+            self.assertIsNone(tidy.fetch_latest(timeout=1))
+        finally:
+            urllib.request.urlopen = real
+
+
 class FolderListingTests(unittest.TestCase):
     def test_files_in_folder_skips_hidden_and_junk(self):
         d = tempfile.mkdtemp()
