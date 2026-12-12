@@ -1,4 +1,4 @@
-"""Draws the tidy logo (a T with a sparkle) in dark and light versions.
+"""Draws the tidy logo (a lowercase t with a sparkle) in dark and light versions.
 
 Run:  python tools/make_logo.py   (needs: pip install cairocffi)
 Writes assets/logo_dark.png, assets/logo_light.png and assets/tidy.ico.
@@ -52,15 +52,23 @@ def draw(cr, m, tile=True):
             cr.stroke()
         else:
             cr.new_path()
-    g = cairo.LinearGradient(0, 90, 0, 430)
+    # lowercase t: rounded top, shorter crossbar, foot that curves right
+    g = cairo.LinearGradient(0, 80, 0, 430)
     g.add_color_stop_rgba(0, *hexc(m["t"][0]))
     g.add_color_stop_rgba(1, *hexc(m["t"][1]))
     cr.set_source(g)
-    rrect(cr, 140, 92, 232, 60, 30); cr.fill()      # crossbar
-    rrect(cr, 226, 118, 60, 296, 30); cr.fill()     # stem
+    cr.set_line_width(62)
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    cr.set_line_join(cairo.LINE_JOIN_ROUND)
+    cr.move_to(240, 112)
+    cr.line_to(240, 318)
+    cr.curve_to(240, 384, 270, 412, 330, 410)
+    cr.line_to(352, 408)
+    cr.stroke()
+    rrect(cr, 150, 172, 214, 58, 29); cr.fill()     # crossbar
     cr.set_source_rgba(*hexc(m["spark"]))
-    star(cr, 168, 98, 52)                           # shine
-    star(cr, 222, 168, 18)
+    star(cr, 168, 176, 50)                          # shine on the crossbar
+    star(cr, 214, 244, 17)
 
 
 def png(mode, size, tile=True):
