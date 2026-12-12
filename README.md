@@ -6,7 +6,7 @@ A program to rename and organize selected files and folders on your computer.
 
 [![Download tidy.exe for Windows](https://img.shields.io/badge/Download-tidy.exe%20for%20Windows-2563eb?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)
 
-No install needed: download it and double-click. tidy is still early (version 0.0.x), so expect changes.
+No install needed: download it and double-click.
 
 Rename files and folders in bulk, or sort files into folders by name. Built for organizing 3D and game-art assets (meshes, textures, source files), but it works on any files.
 
