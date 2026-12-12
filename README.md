@@ -32,6 +32,7 @@ tidy is free to use under the [MIT license](LICENSE).
 - Add a prefix or suffix (suffixes go before the extension: `Barrel` + `_LOD0` = `Barrel_LOD0.fbx`)
 - Find and replace text anywhere in the name
 - Live preview: changes show in green before anything is touched
+- Name clash warning: if the new name is already taken, the preview shows it in yellow with the real name it will get (like `Barrel (1).fbx`)
 
 **Rename Folders**
 - Same rename tools for folders that already exist
