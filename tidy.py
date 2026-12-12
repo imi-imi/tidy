@@ -485,6 +485,8 @@ def setup_theme(root):
     s.layout("Ghost.TButton", button_layout("Round.ghost"))
     s.layout("Tab.TButton", button_layout("Round.tab"))
     s.layout("Seg.TButton", button_layout("Round.tab"))
+    s.layout("Tile.TButton", button_layout("Round.btn_cd"))     # Choose your Workflow tiles
+    s.layout("TileOn.TButton", button_layout("Round.acc_cd"))
 
     el("Round.entry", "entry_n", [("focus", "entry_f")], border=7)
     s.layout("TEntry", [("Round.entry", {"sticky": "nsew", "children": [
@@ -555,11 +557,15 @@ def set_theme(root, mode):
             ("CardAccent.TButton", C["card"], C["on_accent"], (F, 10, "bold"), (20, 8)),
             ("Ghost.TButton", C["card"], C["muted"], (F, 10), (10, 5)),
             ("Tab.TButton", C["bg"], C["muted"], (F, 10, "bold"), (20, 7)),
-            ("Seg.TButton", C["bg"], C["muted"], (F, 9, "bold"), (12, 5))):
+            ("Seg.TButton", C["bg"], C["muted"], (F, 9, "bold"), (12, 5)),
+            ("Tile.TButton", C["card"], C["text"], (F, 10), (18, 12)),
+            ("TileOn.TButton", C["card"], C["on_accent"], (F, 10, "bold"), (18, 12))):
         s.configure(style, background=behind, foreground=fg, font=font, padding=pad,
                     borderwidth=0, focusthickness=0, relief="flat")
         s.map(style, background=[("active", behind), ("pressed", behind)])
     s.map("TButton", background=[("active", C["bg"]), ("pressed", C["bg"])], foreground=[("disabled", C["muted"])])
+    for style in ("Tile.TButton", "TileOn.TButton"):
+        s.configure(style, anchor="w", justify="left")
     s.map("Ghost.TButton", background=[("active", C["card"]), ("pressed", C["card"])],
           foreground=[("active", C["yellow"])])
     for style in ("Tab.TButton", "Seg.TButton"):
@@ -930,25 +936,20 @@ class WorkflowDialog(tk.Toplevel):
                             "switch any time with the Workflow button at the top.",
                  bg=C["card"], fg=C["muted"], font=(F, 10), anchor="w", justify="left", wraplength=620
                  ).pack(fill="x", pady=(4, 14))
+        # an even grid, two per row, in the order of WORKFLOWS. Tiles are tidy's own rounded buttons:
+        # the chosen one turns blue like the selected tab.
         grid = tk.Frame(body, bg=C["card"])
         grid.pack(fill="x")
-        for col, group in enumerate(WORKFLOW_GROUPS):
-            pad = (0, 6) if col == 0 else (6, 0)
-            tk.Label(grid, text=group.upper(), bg=C["card"], fg=C["muted"], font=(F, 8, "bold"),
-                     anchor="w").grid(row=0, column=col, sticky="w", padx=pad)
-            grid.columnconfigure(col, weight=1, uniform="col", minsize=300)
-            for r, w in enumerate([w for w in WORKFLOWS if w["group"] == group], start=1):
-                tile = tk.Frame(grid, bg=C["field"], highlightthickness=2, padx=14, pady=10, cursor="hand2")
-                tile.grid(row=r, column=col, sticky="nsew", padx=pad, pady=4)
-                name = tk.Label(tile, bg=C["field"], font=(F, 11, "bold"), anchor="w", cursor="hand2")
-                name.pack(fill="x")
-                blurb = tk.Label(tile, text=w["blurb"], bg=C["field"], fg=C["muted"], font=(F, 9), anchor="w",
-                                 cursor="hand2")
-                blurb.pack(fill="x")
-                for wid in (tile, name, blurb):
-                    wid.bind("<Button-1>", lambda _e, i=w["id"]: self.pick(i))
-                    wid.bind("<Double-Button-1>", lambda _e, i=w["id"]: (self.pick(i), self.ok()))
-                self.tiles[w["id"]] = (tile, name, w["name"])
+        cols = 2
+        for i, w in enumerate(WORKFLOWS):
+            r, c = divmod(i, cols)
+            tile = ttk.Button(grid, text=f"{w['name']}\n{w['blurb']}", style="Tile.TButton", takefocus=False,
+                              command=lambda i=w["id"]: self.pick(i))
+            tile.grid(row=r, column=c, sticky="nsew", padx=(0 if c == 0 else 5, 5 if c < cols - 1 else 0), pady=5)
+            tile.bind("<Double-Button-1>", lambda _e, i=w["id"]: (self.pick(i), self.ok()))
+            self.tiles[w["id"]] = tile
+        for c in range(cols):
+            grid.columnconfigure(c, weight=1, uniform="col", minsize=300)
         foot = tk.Frame(body, bg=C["card"])
         foot.pack(fill="x", pady=(18, 0))
         ttk.Button(foot, text="Continue", style="CardAccent.TButton", command=self.ok).pack(side="right")
@@ -967,11 +968,8 @@ class WorkflowDialog(tk.Toplevel):
 
     def pick(self, wid):
         self.choice = wid
-        for i, (tile, name, text) in self.tiles.items():
-            on = i == wid
-            tile.configure(highlightbackground=C["accent"] if on else C["border"],
-                           highlightcolor=C["accent"] if on else C["border"])
-            name.configure(text=("✓  " if on else "") + text, fg=C["accent2"] if on else C["text"])
+        for i, tile in self.tiles.items():
+            tile.configure(style="TileOn.TButton" if i == wid else "Tile.TButton")
 
     def ok(self):
         self.destroy()
