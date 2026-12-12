@@ -4,7 +4,7 @@
 
 An app for everyday file organization, made with creatives in mind. Bulk rename files and folders, and sort files into folders by name.
 
-Comes with Workflows for **3D Art**, **Photography** and **Audio & SFX**, plus **General** for everyday files.
+tidy currently has Workflows tailored to **3D Art**, **Photography** and **Audio & SFX**, with **General** for everything else.
 
 [![Download tidy.exe for Windows](https://img.shields.io/badge/Download-tidy.exe%20for%20Windows-2563eb?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)
 
