@@ -2,7 +2,7 @@
 
 # tidy
 
-Hi, I'm Mimi, a 3D Artist. I made tidy to organize my own work when packaging assets. It renames files and folders in bulk, sorts files into folders by name, and keeps your folders clean. Built for 3D and game-art assets, but it works on any files.
+A program to rename files and folders in bulk, sort files into folders by name, and keep your folders clean. Built for 3D and game-art assets, but it works on any files.
 
 [![Download tidy.exe for Windows](https://img.shields.io/badge/Download-tidy.exe%20for%20Windows-2563eb?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)
 
