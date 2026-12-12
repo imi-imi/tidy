@@ -7,6 +7,7 @@ build/
 dist/
 *.spec
 build_log.txt
+version_info.txt
 tidy.exe
 
 # OS junk

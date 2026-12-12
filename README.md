@@ -16,7 +16,7 @@ Rename files and folders in bulk, or sort files into folders by name. Built for 
 
 ## Download
 
-**[Download tidy.exe](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)** (Windows, no install needed). All versions are on the [Releases page](https://github.com/imi-imi/tidy/releases).
+**[Download tidy.exe](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)** (Windows, no install needed). All versions are on the [Releases page](https://github.com/imi-imi/tidy/releases). [Code signing policy](CODE_SIGNING_POLICY.md).
 
 Windows may show "Windows protected your PC" the first time, because the exe isn't signed. Click **More info > Run anyway**.
 
@@ -77,6 +77,10 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 | `assets/` | Logo (light and dark), `tidy.ico` for the exe, screenshots |
 | `tools/make_logo.py` | Draws the logo and `tidy.ico` (needs cairocffi) |
 | `tools/make_images.py` | Regenerates the rounded UI pieces and logos embedded in `tidy.py` from the colors in `PALETTES` (needs Pillow + cairocffi) |
+
+## Code signing policy
+
+See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md): what gets signed, who approves releases, and the privacy policy.
 
 ## License
 
