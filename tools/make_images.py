@@ -28,6 +28,7 @@ S = 4  # draw 4x bigger, then shrink, for smooth edges
 # instead of ~200 ms when you switch tabs. tidy.py still asks for the small size (BASE_SIZE there).
 CARD_W, CARD_H = 1600, 1000   # panels
 WIDE_W, WIDE_H = 480, 64      # buttons, text boxes, tabs, pills
+POPUP_W, POPUP_H = 600, 600   # dropdown menus
 
 
 def read_palettes():
@@ -98,6 +99,11 @@ def theme_icon(kind, color, size=16):
         bite = Image.new("L", (n, n), 0)
         ImageDraw.Draw(bite).ellipse([c - r + n * 0.26, c - r - n * 0.14, c + r + n * 0.26, c + r - n * 0.14], fill=255)
         im.putalpha(Image.composite(Image.new("L", (n, n), 0), im.getchannel("A"), bite))
+    elif kind == "grey":  # grey: a ring around a soft dot (in between light and dark)
+        r = n * 0.38
+        d.ellipse([c - r, c - r, c + r, c + r], outline=col, width=w)
+        r2 = n * 0.2
+        d.ellipse([c - r2, c - r2, c + r2, c + r2], fill=col[:3] + (150,))
     else:                 # system: ring with the left half filled (follows the computer)
         r = n * 0.38
         d.ellipse([c - r, c - r, c + r, c + r], outline=col, width=w)
@@ -105,10 +111,61 @@ def theme_icon(kind, color, size=16):
     return im.resize((size, size), Image.LANCZOS)
 
 
+def tick(color, size=16):
+    """A smooth check mark (drawn big, then shrunk), transparent so it sits on any row color."""
+    n = size * S
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    pts = [(n * 0.18, n * 0.52), (n * 0.41, n * 0.74), (n * 0.82, n * 0.28)]
+    ImageDraw.Draw(im).line(pts, fill=rgba(color), width=int(2.2 * S), joint="curve")
+    return im.resize((size, size), Image.LANCZOS)
+
+
+def menu_check(on, P, size=18):
+    """A clear checkbox for menus: thick outlined box when off, blue box with a white tick when on."""
+    n, b = size * S, 16 * S
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    o = (n - b) / 2
+    if on:
+        d.rounded_rectangle([o, o, o + b - 1, o + b - 1], 4 * S, fill=rgba(P["accent"]))
+        pts = [(o + 3.6 * S, o + 8.4 * S), (o + 6.8 * S, o + 11.4 * S), (o + 12.4 * S, o + 4.8 * S)]
+        d.line(pts, fill=(255, 255, 255, 255), width=int(2.2 * S), joint="curve")
+    else:
+        d.rounded_rectangle([o, o, o + b - 1, o + b - 1], 4 * S, outline=rgba(P["muted"]), width=int(2 * S))
+    return im.resize((size, size), Image.LANCZOS)
+
+
 def on(im, bg):
     """Blend onto the color behind it so the image is solid (much faster for Tk to draw)."""
     base = Image.new("RGBA", im.size, rgba(bg))
     return Image.alpha_composite(base, im).convert("RGB")
+
+
+def key_color(h):
+    """Almost the window color: popups make this exact color see-through on Windows, so their
+    corners are round. Where that isn't supported it still looks like the window behind."""
+    r, g, b = (int(h.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+    return "#%02x%02x%02x" % (r, g, b + 1 if b < 255 else b - 1)
+
+
+def keyed(im, bg):
+    """Like on(), but the fully empty corner pixels get the see-through key color."""
+    solid = on(im, bg)
+    key = Image.new("RGB", im.size, rgba(key_color(bg))[:3])
+    mask = im.getchannel("A").point(lambda a: 255 if a == 0 else 0)
+    return Image.composite(key, solid, mask)
+
+
+def mix(a, b, t):
+    ca, cb = rgba(a), rgba(b)
+    return "#%02x%02x%02x" % tuple(round(ca[i] + (cb[i] - ca[i]) * t) for i in range(3))
+
+
+def scroll_thumb(color, bg, w=12, h=400):
+    """A pill-shaped scrollbar handle, a little narrower than its track."""
+    im = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
+    ImageDraw.Draw(im).rounded_rectangle([3 * S, 2 * S, (w - 3) * S - 1, (h - 2) * S - 1], 3 * S, fill=rgba(color))
+    return on(im.resize((w, h), Image.LANCZOS), bg)
 
 
 def pieces(P):
@@ -141,7 +198,13 @@ def pieces(P):
         out["rad_off" + sfx] = on(radio(False, P["field"], P["border"]), P[where])
         out["rad_hov" + sfx] = on(radio(False, P["hover"], P["border"]), P[where])
         out["rad_on" + sfx] = on(radio(True, P["accent"], None), P[where])
-    for kind in ("system", "light", "dark"):
+    out["popup"] = keyed(rrect(POPUP_W, POPUP_H, 10, P["card"], P["border"], 1.0), P["bg"])
+    out["sb_thumb"] = scroll_thumb(P["border"], P["card"])
+    out["sb_thumb_h"] = scroll_thumb(mix(P["border"], P["muted"], 0.45), P["card"])
+    out["tick"] = tick(P["accent2"])
+    out["menu_chk_on"] = menu_check(True, P)
+    out["menu_chk_off"] = menu_check(False, P)
+    for kind in ("system", "light", "grey", "dark"):
         out["ico_" + kind] = theme_icon(kind, P["text"])
     return out
 
@@ -163,7 +226,7 @@ def main():
     lines.append("}")
     # logos: header (40px) and window/taskbar icons
     lines.append("LOGO = {")
-    for mode in palettes:
+    for mode in ("dark", "light"):  # other palettes (grey) reuse the dark logo
         lines.append(f'    "{mode}": {{')
         for size in (16, 32, 40, 64, 256):
             data = base64.b64encode(make_logo.png(mode, size)).decode()

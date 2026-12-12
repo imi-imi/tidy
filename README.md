@@ -59,7 +59,7 @@ tidy is free to use under the [MIT license](LICENSE).
 
 **Everywhere**
 - **About:** who made tidy and the version number (top right)
-- **Theme:** the icon button at the top right picks System, Light or Dark. System follows your Windows or Mac setting. Your choice is remembered
+- **Theme:** the icon button at the top right picks System, Light, Grey or Dark. System follows your Windows or Mac setting. Your choice is remembered
 - Files that were moved, renamed or deleted outside the app show in red and are skipped
 - The list clears after each run
 - **Undo Last Action** puts everything back
