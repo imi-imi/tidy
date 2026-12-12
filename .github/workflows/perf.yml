@@ -17,6 +17,8 @@ jobs:
       - name: Time tab switches
         run: |
           python tools/perf_tabs.py base
-          python tools/perf_tabs.py nocomp
-          python tools/perf_tabs.py noimg
+          python tools/perf_tabs.py unmap
+          python tools/perf_tabs.py nocard
+          python tools/perf_tabs.py plain
           python tools/perf_tabs.py notree
+          python tools/perf_tabs.py base
