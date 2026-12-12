@@ -62,8 +62,8 @@ def draw(cr, m, tile=True):
     cr.set_line_join(cairo.LINE_JOIN_ROUND)
     cr.move_to(240, 112)
     cr.line_to(240, 318)
-    cr.curve_to(240, 384, 270, 412, 330, 410)
-    cr.line_to(352, 408)
+    cr.curve_to(240, 383, 267, 409, 320, 408)
+    cr.line_to(332, 407)
     cr.stroke()
     rrect(cr, 150, 172, 214, 58, 29); cr.fill()     # crossbar
     cr.set_source_rgba(*hexc(m["spark"]))
