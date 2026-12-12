@@ -31,6 +31,8 @@ tidy is free to use under the [MIT license](LICENSE).
 **Workflows**
 - The first time tidy opens it asks **Choose your Workflow**: General, 3D Art, Photography or Audio & SFX
 - A Workflow fills in starting suggestions for that kind of work. Nothing is locked: change any box, or switch Workflow any time with the button at the top right
+- Switching Workflow loads its starter preset into the Rename Files boxes (General empties them)
+- tidy remembers your last Workflow, the last preset you loaded (starter or your own) and what's in the Rename Files boxes, and puts them back next time it opens
 - Each Workflow (except General) comes with one built-in **starter preset** based on the most widely used naming in that field:
   - 3D Art: type prefixes, `Barrel.fbx` → `SM_Barrel.fbx`, `Barrel_Normal.png` → `T_Barrel_Normal.png`
   - Photography: date first, `IMG_0042.CR3` → `2026-03-14_0042.CR3`, and Create Folders makes a folder per day

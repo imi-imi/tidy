@@ -137,6 +137,21 @@ WORKFLOWS = [
 DEFAULT_WORKFLOW = "general"
 
 
+def starter_rules(wid):
+    """The rename rules of the Workflow's starter preset, with every box listed (empty if it has none)."""
+    starter = get_workflow(wid).get("starter") or {}
+    return {k: starter.get("rules", {}).get(k, "") for k in RULE_KEYS}
+
+
+def last_setup(settings):
+    """(rules, preset name or None) saved when tidy last closed, or None if the boxes were empty."""
+    rules = settings.get("last_rules") or {}
+    rules = {k: rules.get(k, "") for k in RULE_KEYS}
+    if not any(rules.values()):
+        return None
+    return rules, settings.get("last_preset")
+
+
 def get_workflow(wid):
     """The Workflow with this id, or General if it's unknown (e.g. one that was removed)."""
     return next((w for w in WORKFLOWS if w["id"] == wid), WORKFLOWS[0])
@@ -814,8 +829,9 @@ class PopupMenu(tk.Toplevel):
 class RuleBox:
     """Add prefix / Add suffix / Find & replace fields, inside a card."""
 
-    def __init__(self, parent, title, on_change, hint=None, show_types=False):
+    def __init__(self, parent, title, on_change, hint=None, show_types=False, remember=False):
         body = card(parent, title, hint)
+        self.remember = remember  # Rename Files remembers the last preset and boxes between runs
         # "Prefix by file type" only makes sense for files, so only the Rename Files tab shows it
         keys = RULE_KEYS if show_types else tuple(k for k in RULE_KEYS if k != "types")
         self.vars = {k: tk.StringVar() for k in keys}
@@ -860,10 +876,15 @@ class RuleBox:
             label = ("★  " if p.get("starter") else "") + p["name"]
             if p.get("workflow") and p["workflow"] != app.workflow:
                 label += "   ·  " + get_workflow(p["workflow"])["name"]
-            items.append((label, lambda p=p: self.set(p.get("rules", {})),
+            items.append((label, lambda p=p: self.load_preset(p),
                           None if p.get("starter") else (lambda n=p["name"]: self.delete_preset(n))))
         PopupMenu(self.preset_btn, items, empty_text="No presets yet",
                   footer=("＋  Save these settings as a preset...", self.save_preset))
+
+    def load_preset(self, p):
+        self.set(p.get("rules", {}))
+        if self.remember:
+            self.preset_btn.winfo_toplevel().remember_setup(p["name"])
 
     def save_preset(self):
         app = self.preset_btn.winfo_toplevel()
@@ -1332,7 +1353,7 @@ class RenameFilesTab(Tab):
 
     def build(self):
         self.picker = FilePicker(self, self.load)
-        self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_types=True,
+        self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_types=True, remember=True,
                              hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx.  {date} = the file's date.")
         body = card(self, "Preview", "Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.", fill="both", expand=True)
         frame, self.tree = make_tree(body, ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
@@ -1742,6 +1763,29 @@ class App(tk.Tk):
         self.bind("<Activate>", self.on_activate)
         if "workflow" not in self.settings:  # first time tidy opens: ask what you work on
             self.after(300, lambda: WorkflowDialog(self))
+        else:  # put back the Rename Files boxes and preset from last time
+            last = last_setup(self.settings)
+            if last:
+                rules, preset = last
+                self.files_tab.rules.set(rules)
+                self.status.config(text=f'Restored your last setup: preset "{preset}"' if preset
+                                   else "Restored your last Rename boxes", style="Muted.TLabel")
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    def remember_setup(self, preset_name):
+        """Remember which preset was just loaded (or None) and what the Rename Files boxes hold."""
+        self.settings["last_preset"] = preset_name
+        self.settings["last_rules"] = self.files_tab.rules.get()
+        save_settings(self.settings)
+
+    def on_close(self):
+        # keep any edits made after loading a preset; if the boxes changed, it's no longer that preset
+        rules = self.files_tab.rules.get()
+        if rules != self.settings.get("last_rules"):
+            self.settings["last_preset"] = None
+        self.settings["last_rules"] = rules
+        save_settings(self.settings)
+        self.destroy()
 
     # ---- workflows
     def mark_workflow(self):
@@ -1767,8 +1811,11 @@ class App(tk.Tk):
         save_settings(self.settings)
         self.mark_workflow()
         self.create_tab.apply_workflow(wf)
-        self.status.config(text=f"Workflow: {wf['name']}.  Presets and Create Folders suggestions updated.",
-                           style="Muted.TLabel")
+        # the Workflow's starter preset goes into the Rename Files boxes (General has none, so they're emptied)
+        self.files_tab.rules.set(starter_rules(wf["id"]))
+        self.remember_setup(wf["starter"]["name"] if wf.get("starter") else None)
+        loaded = f"Loaded the ★ {wf['starter']['name']} preset." if wf.get("starter") else "Rename boxes cleared."
+        self.status.config(text=f"Workflow: {wf['name']}.  {loaded}", style="Muted.TLabel")
 
     def toggle_all_presets(self):
         self.settings["show_all_presets"] = not self.settings.get("show_all_presets", False)
