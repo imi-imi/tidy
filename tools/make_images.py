@@ -22,6 +22,13 @@ import make_logo  # noqa: E402
 
 S = 4  # draw 4x bigger, then shrink, for smooth edges
 
+# The pieces are drawn much bigger than they are ever needed, on purpose.
+# Tk stretches a piece by repeating its middle, one small copy at a time, and on Windows each copy
+# is slow. With a big piece the middle fits in one or two copies, so pages draw in a few milliseconds
+# instead of ~200 ms when you switch tabs. tidy.py still asks for the small size (BASE_SIZE there).
+CARD_W, CARD_H = 1600, 1000   # panels
+WIDE_W, WIDE_H = 480, 64      # buttons, text boxes, tabs, pills
+
 
 def read_palettes():
     src = open(TIDY, encoding="utf-8").read()
@@ -78,25 +85,26 @@ def on(im, bg):
 
 def pieces(P):
     ring = P["entry_ring"] or None
-    out = {"card": on(rrect(40, 40, 12, P["card"]), P["bg"])}
+    W, H = WIDE_W, WIDE_H
+    out = {"card": on(rrect(CARD_W, CARD_H, 12, P["card"]), P["bg"])}
     shapes = {
-        "btn_n": rrect(24, 24, 8, P["field"], ring), "btn_h": rrect(24, 24, 8, P["hover"], ring),
-        "btn_p": rrect(24, 24, 8, P["border"]),
-        "acc_n": rrect(24, 24, 8, P["accent"]), "acc_h": rrect(24, 24, 8, P["accent2"]),
-        "acc_p": rrect(24, 24, 8, P["accent_dim"]),
+        "btn_n": rrect(W, H, 8, P["field"], ring), "btn_h": rrect(W, H, 8, P["hover"], ring),
+        "btn_p": rrect(W, H, 8, P["border"]),
+        "acc_n": rrect(W, H, 8, P["accent"]), "acc_h": rrect(W, H, 8, P["accent2"]),
+        "acc_p": rrect(W, H, 8, P["accent_dim"]),
     }
     for k, im in shapes.items():
         out[k + "_bg"] = on(im, P["bg"])     # button sitting on the window
         out[k + "_cd"] = on(im, P["card"])   # button sitting on a panel
     out.update({
-        "ghost_n": on(rrect(24, 24, 8, None), P["card"]),
-        "ghost_h": on(rrect(24, 24, 8, P["hover"]), P["card"]),
-        "entry_n": on(rrect(24, 24, 7, P["field"], ring), P["card"]),
-        "entry_f": on(rrect(24, 24, 7, P["field"], P["accent"]), P["card"]),
-        "pill": on(rrect(24, 24, 11, P["pill"], ring), P["bg"]),
-        "tab_n": on(rrect(24, 24, 9, None), P["bg"]),
-        "tab_h": on(rrect(24, 24, 9, P["tab_hover"]), P["bg"]),
-        "tab_s": on(rrect(24, 24, 9, P["accent"]), P["bg"]),
+        "ghost_n": on(rrect(W, H, 8, None), P["card"]),
+        "ghost_h": on(rrect(W, H, 8, P["hover"]), P["card"]),
+        "entry_n": on(rrect(W, H, 7, P["field"], ring), P["card"]),
+        "entry_f": on(rrect(W, H, 7, P["field"], P["accent"]), P["card"]),
+        "pill": on(rrect(W, H, 11, P["pill"], ring), P["bg"]),
+        "tab_n": on(rrect(W, H, 9, None), P["bg"]),
+        "tab_h": on(rrect(W, H, 9, P["tab_hover"]), P["bg"]),
+        "tab_s": on(rrect(W, H, 9, P["accent"]), P["bg"]),
     })
     for where, sfx in (("card", ""), ("bg", "_bg")):
         out["chk_off" + sfx] = on(check(False, P["field"], P["border"]), P[where])

@@ -3,7 +3,6 @@ import os, sys, time, statistics, faulthandler
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import tidy
 faulthandler.dump_traceback_later(60, exit=True)
-tidy.draw_offscreen = lambda root: None  # composited hangs update() here
 
 def run(label, patch=None, switch=None):
     if patch:

@@ -147,20 +147,6 @@ class ClashTests(unittest.TestCase):
         self.assertEqual(self.check(["Rock.fbx"], [("Rock.fbx", "Rock_LOD0.fbx")]), {})
 
 
-@unittest.skipUnless(os.name == "nt", "Windows only")
-class DrawOffscreenTests(unittest.TestCase):
-    def test_window_draws_offscreen(self):
-        import ctypes
-        root = tidy.tk.Tk()
-        try:
-            tidy.draw_offscreen(root)
-            hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
-            style = ctypes.windll.user32.GetWindowLongW(hwnd, -20)
-            self.assertTrue(style & 0x02000000, "WS_EX_COMPOSITED was not set")
-        finally:
-            root.destroy()
-
-
 class VersionTests(unittest.TestCase):
     def test_app_version_matches_version_file(self):
         with open(os.path.join(ROOT, "VERSION"), encoding="utf-8") as f:
