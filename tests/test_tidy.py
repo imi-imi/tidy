@@ -182,8 +182,11 @@ class DragDropTests(unittest.TestCase):
         ctypes.memmove(ptr, data, len(data))
         k32.GlobalUnlock(h)
         user32.PostMessageW(app.winfo_id(), 0x0233, h, 0)
-        for _ in range(50):
+        import time
+        end = time.time() + 2  # tidy picks up drops on a 150 ms timer
+        while time.time() < end:
             app.update()
+            time.sleep(0.02)
 
     def test_drop_files_and_folder(self):
         d = tempfile.mkdtemp()
