@@ -8,6 +8,7 @@ permissions:
 jobs:
   perf:
     runs-on: windows-latest
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

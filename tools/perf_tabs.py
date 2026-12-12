@@ -2,15 +2,21 @@
 import os, sys, time, statistics
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import tidy
+import faulthandler
+faulthandler.dump_traceback_later(60, exit=True)
+P = lambda *a: print(*a, flush=True)
 
 def run(label, patch=None, composited=True):
     if not composited:
         tidy.draw_offscreen = lambda root: None
     if patch:
         patch()
+    P("start", label)
     app = tidy.App()
+    P("built")
     app.geometry("1000x880+0+0")
     app.update()
+    P("first update done")
     times = []
     for n in range(24):
         i = (n + 1) % 3
