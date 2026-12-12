@@ -23,4 +23,4 @@ All team members use multi-factor authentication for GitHub and SignPath.
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
-tidy works only with files on your own computer. The only network action is the **View on GitHub** button in the About window, which opens this project's page in your web browser when you click it.
+tidy works only with files on your own computer. The only network actions are in the About window: the **View on GitHub** button opens this project's page, and the **github.com/imi-imi** link opens the author's GitHub profile, in your web browser when you click them.

@@ -18,6 +18,7 @@ from tkinter import ttk, filedialog, messagebox
 
 APP_VERSION = "1.2.1"   # keep in step with the VERSION file
 REPO_URL = "https://github.com/imi-imi/tidy"
+PROFILE_URL = "https://github.com/imi-imi"
 
 ABOUT_TEXT = (
     "This tool helps you bulk rename, create folders, and keep your folders clean.",
@@ -459,6 +460,8 @@ def set_theme(root, mode):
     s.configure("AboutTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, 20, "bold"))
     s.configure("AboutBody.TLabel", background=C["card"], foreground=C["text"], font=(F, 10))
     s.configure("AboutFree.TLabel", background=C["card"], foreground=C["yellow"], font=(F, 10, "bold"))
+    s.configure("AboutLink.TLabel", background=C["card"], foreground=C["accent2"], font=(F, 10))
+    s.configure("AboutLinkHover.TLabel", background=C["card"], foreground=C["accent2"], font=(F, 10, "underline"))
 
     # buttons (the rounded image draws the shape; background = whatever is behind the button)
     for style, behind, fg, font, pad in (
@@ -697,6 +700,14 @@ class AboutDialog(tk.Toplevel):
             ttk.Label(body, text=para, style="AboutBody.TLabel", wraplength=400, justify="left").pack(
                 anchor="w", pady=(16, 0))
         ttk.Label(body, text="✦  Free to use", style="AboutFree.TLabel").pack(anchor="w", pady=(16, 0))
+        made = ttk.Frame(body, style="CardIn.TFrame")
+        made.pack(anchor="w", pady=(10, 0))
+        ttk.Label(made, text="Made by Mimi:", style="CardHint.TLabel").pack(side="left", padx=(0, 6))
+        link = ttk.Label(made, text="github.com/imi-imi", style="AboutLink.TLabel", cursor="hand2")
+        link.pack(side="left")
+        link.bind("<Button-1>", lambda _e: webbrowser.open(PROFILE_URL))
+        link.bind("<Enter>", lambda _e: link.configure(style="AboutLinkHover.TLabel"))
+        link.bind("<Leave>", lambda _e: link.configure(style="AboutLink.TLabel"))
 
         btns = ttk.Frame(body, style="CardIn.TFrame")
         btns.pack(fill="x", pady=(22, 0))
