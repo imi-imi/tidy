@@ -68,10 +68,8 @@ def draw(cr, m, tile=True, size=512):
     rrect(cr, 150, 172, 214, 58, 29); cr.fill()     # crossbar
     cr.set_source_rgba(*hexc(m["spark"]))
     star(cr, 168, 176, 50)                          # shine on the crossbar
-    # the small star: shrunk as-is it blurs into a speck, so small icons get a plumper one
-    if size > 64:
-        star(cr, 214, 244, 17)
-    elif size > 20:
+    # the small star: big and plump enough to stay a star wherever the logo is shown
+    if size > 20:
         star(cr, 214, 244, 30, pinch=0.26)
     # 20px and below: too small to read, so it's left out
 
