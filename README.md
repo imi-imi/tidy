@@ -2,29 +2,26 @@
 
 # tidy
 
-A program to rename and organize selected files and folders on your computer.
+An app for everyday file organization, made with creatives in mind. Bulk rename files and folders, and sort files into folders by name.
+
+Currently, tidy has Workflows for everyday files, as well as specialties such as:
+- **3D Art**
+- **Photography**
+- **Audio & SFX**
 
 [![Download tidy.exe for Windows](https://img.shields.io/badge/Download-tidy.exe%20for%20Windows-2563eb?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)
 
 No install needed: download it and double-click.
 
-Rename files and folders in bulk, or sort files into folders by name. Built for organizing 3D and game-art assets (meshes, textures, source files), but it works on any files.
-
-| Dark | Light |
-|---|---|
-| ![tidy in dark mode](assets/screenshot_dark.png) | ![tidy in light mode](assets/screenshot_light.png) |
+| Light | Deep Slate | Dark |
+|---|---|---|
+| ![tidy in light mode](assets/screenshot_light.png) | ![tidy in Deep Slate mode](assets/screenshot_slate.png) | ![tidy in dark mode](assets/screenshot_dark.png) |
 
 ## Download
 
 **[Download tidy.exe](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)** (Windows). No install and no Python needed: download it and double-click. All versions are on the [Releases page](https://github.com/imi-imi/tidy/releases). [Code signing policy](CODE_SIGNING_POLICY.md).
 
 Windows may show "Windows protected your PC" the first time, because the exe isn't signed. Click **More info > Run anyway**.
-
-## About
-
-Hi, I'm Mimi and I work as a 3D Artist. I created tidy as a tool to organize my own work when packaging or organizing assets. This tool helps you bulk rename, create folders, and keep your folders clean.
-
-tidy is free to use under the [MIT license](LICENSE).
 
 ## Features
 
