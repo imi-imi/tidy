@@ -114,13 +114,30 @@ def apply_rename(stem, r):
     return stem
 
 
+# Characters Windows doesn't allow in names, plus invisible control characters
+BAD_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+# Names Windows keeps for itself (with or without an extension)
+RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
+
+
+def safe_name(name, fallback):
+    """Swap characters Windows doesn't allow for _, and fix names Windows won't accept."""
+    name = BAD_CHARS_RE.sub("_", name).strip(" .")
+    if name.split(".")[0].strip().upper() in RESERVED:
+        name = "_" + name
+    return name or fallback
+
+
 def rename_file(filename, r):
     stem, ext = os.path.splitext(filename)
-    return (apply_rename(stem, r) or stem) + ext
+    new = apply_rename(stem, r) or stem
+    if new == stem:
+        return filename
+    return safe_name(new + ext, filename)
 
 
 def safe_folder_name(name):
-    return re.sub(r'[<>:"/\\|?*]', "_", name).strip(" .") or "Folder"
+    return safe_name(name, "Folder")
 
 
 def unique_path(path):
@@ -852,7 +869,7 @@ class RenameFilesTab(Tab):
 
     def build(self):
         self.picker = FilePicker(self, self.load)
-        self.rules = RuleBox(self, "Rename", self.schedule_refresh, hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx")
+        self.rules = RuleBox(self, "Rename", self.schedule_refresh, hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx.  Characters Windows doesn't allow become _")
         body = card(self, "Preview", "Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.", fill="both", expand=True)
         frame, self.tree = make_tree(body, ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
         frame.pack(fill="both", expand=True)
