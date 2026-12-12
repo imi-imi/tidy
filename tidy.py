@@ -536,6 +536,96 @@ def card(parent, title=None, hint=None, **pack):
     return inner
 
 
+def round_corners(win):
+    """Windows 11: ask Windows to round the corners of a small popup window. Ignored elsewhere."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
+        pref = ctypes.c_int(2)  # DWMWA_WINDOW_CORNER_PREFERENCE (33) = DWMWCP_ROUND
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
+    except Exception:
+        pass
+
+
+class PopupMenu(tk.Toplevel):
+    """A dropdown in tidy's own style (the standard Windows menu looks out of place).
+    items: (label, on_click, on_delete or None). footer: (label, on_click) shown under a line."""
+
+    def __init__(self, anchor, items, empty_text="", footer=None, width=280):
+        super().__init__(anchor)
+        self.withdraw()
+        self.overrideredirect(True)
+        self.configure(bg=C["border"])
+        F = anchor.winfo_toplevel().F
+        box = tk.Frame(self, bg=C["card"], padx=6, pady=6)
+        box.pack(padx=1, pady=1, fill="both")
+
+        def row(text, on_click, on_delete=None, muted=False):
+            r = tk.Frame(box, bg=C["card"], cursor="" if muted else "hand2")
+            r.pack(fill="x")
+            lab = tk.Label(r, text=text, anchor="w", bg=C["card"], fg=C["muted"] if muted else C["text"],
+                           font=(F, 10), padx=10, pady=6)
+            lab.pack(side="left", fill="x", expand=True)
+            parts = [r, lab]
+            if on_delete:
+                x = tk.Label(r, text="✕", bg=C["card"], fg=C["muted"], font=(F, 9), padx=10, cursor="hand2")
+                x.pack(side="right")
+                x.bind("<Enter>", lambda _e: x.configure(fg=C["red"]))
+                x.bind("<Leave>", lambda _e: x.configure(fg=C["muted"]))
+                x.bind("<Button-1>", lambda _e: self.pick(on_delete))
+                parts.append(x)
+            if muted:
+                return
+            for w in parts:
+                w.bind("<Enter>", lambda _e: [p.configure(bg=C["hover"]) for p in parts], add="+")
+                w.bind("<Leave>", lambda _e: [p.configure(bg=C["card"]) for p in parts], add="+")
+            for w in (r, lab):
+                w.bind("<Button-1>", lambda _e: self.pick(on_click))
+
+        for label, on_click, on_delete in items:
+            row(label, on_click, on_delete)
+        if not items and empty_text:
+            row(empty_text, None, muted=True)
+        if footer:
+            tk.Frame(box, bg=C["border"], height=1).pack(fill="x", pady=6, padx=4)
+            row(*footer)
+
+        # place it under the button, lined up with its right edge, kept on screen
+        self.update_idletasks()
+        w = max(width, self.winfo_reqwidth())
+        x = anchor.winfo_rootx() + anchor.winfo_width() - w
+        y = anchor.winfo_rooty() + anchor.winfo_height() + 4
+        x = max(0, min(x, self.winfo_screenwidth() - w))
+        self.geometry(f"{w}x{self.winfo_reqheight()}+{x}+{y}")
+        self.deiconify()
+        round_corners(self)
+        self.lift()
+        self.focus_force()
+        self.grab_set()
+        self.bind("<Escape>", lambda _e: self.close())
+        self.bind("<Button-1>", self.click_outside, add="+")
+
+    def click_outside(self, e):
+        x, y = e.x_root, e.y_root
+        if not (self.winfo_rootx() <= x < self.winfo_rootx() + self.winfo_width()
+                and self.winfo_rooty() <= y < self.winfo_rooty() + self.winfo_height()):
+            self.close()
+
+    def pick(self, action):
+        self.close()
+        if action:
+            self.after_idle(action)
+
+    def close(self):
+        try:
+            self.grab_release()
+        except tk.TclError:
+            pass
+        self.destroy()
+
+
 class RuleBox:
     """Add prefix / Add suffix / Find & replace fields, inside a card."""
 
@@ -572,23 +662,10 @@ class RuleBox:
     def show_presets(self):
         app = self.preset_btn.winfo_toplevel()
         presets = app.settings.get("presets", [])
-        m = tk.Menu(app, tearoff=False, bg=C["card"], fg=C["text"], activebackground=C["sel"],
-                    activeforeground="#ffffff", bd=0)
-        if presets:
-            for p in presets:
-                m.add_command(label=p["name"], command=lambda p=p: self.set(p.get("rules", {})))
-        else:
-            m.add_command(label="No presets yet", state="disabled")
-        m.add_separator()
-        m.add_command(label="Save these settings as a preset...", command=self.save_preset)
-        if presets:
-            dm = tk.Menu(m, tearoff=False, bg=C["card"], fg=C["text"], activebackground=C["sel"],
-                         activeforeground="#ffffff", bd=0)
-            for p in presets:
-                dm.add_command(label=p["name"], command=lambda n=p["name"]: self.delete_preset(n))
-            m.add_cascade(label="Delete a preset", menu=dm)
-        b = self.preset_btn
-        m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        items = [(p["name"], lambda p=p: self.set(p.get("rules", {})),
+                  lambda n=p["name"]: self.delete_preset(n)) for p in presets]
+        PopupMenu(self.preset_btn, items, empty_text="No presets yet",
+                  footer=("＋  Save these settings as a preset...", self.save_preset))
 
     def save_preset(self):
         app = self.preset_btn.winfo_toplevel()
