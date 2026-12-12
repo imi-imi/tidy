@@ -773,6 +773,70 @@ class AboutDialog(tk.Toplevel):
         self.grab_set()
 
 
+def files_in_folder(folder, recursive=False):
+    """Every file in a folder (and its subfolders if recursive), skipping hidden and junk files."""
+    paths = []
+    if recursive:
+        for root, dirs, names in os.walk(folder):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            paths += [os.path.join(root, n) for n in names]
+    else:
+        paths = [os.path.join(folder, n) for n in os.listdir(folder) if os.path.isfile(os.path.join(folder, n))]
+    return sorted(p for p in paths
+                  if not os.path.basename(p).startswith(".") and os.path.basename(p).lower() not in JUNK)
+
+
+def enable_drop(widget, on_drop):
+    """Windows only: let files and folders be dragged onto the window from File Explorer.
+    on_drop gets the list of dropped paths. Uses the plain Windows API, so nothing extra to install.
+    Returns True if drag and drop is on."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32, shell32 = ctypes.windll.user32, ctypes.windll.shell32
+        LRESULT = ctypes.c_ssize_t
+        WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+        user32.SetWindowLongPtrW.argtypes = (wintypes.HWND, ctypes.c_int, ctypes.c_void_p)
+        user32.CallWindowProcW.restype = LRESULT
+        user32.CallWindowProcW.argtypes = (ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        shell32.DragQueryFileW.argtypes = (ctypes.c_void_p, wintypes.UINT, ctypes.c_wchar_p, wintypes.UINT)
+        shell32.DragFinish.argtypes = (ctypes.c_void_p,)
+        shell32.DragAcceptFiles.argtypes = (wintypes.HWND, wintypes.BOOL)
+        WM_DROPFILES, GWLP_WNDPROC = 0x0233, -4
+
+        hwnd = widget.winfo_id()
+        dropped = []
+
+        def poll():
+            while dropped:
+                on_drop(dropped.pop(0))
+            widget.after(150, poll)
+
+        def proc(h, msg, wparam, lparam):
+            if msg == WM_DROPFILES:
+                paths = []
+                for i in range(shell32.DragQueryFileW(wparam, 0xFFFFFFFF, None, 0)):
+                    n = shell32.DragQueryFileW(wparam, i, None, 0) + 1
+                    buf = ctypes.create_unicode_buffer(n)
+                    shell32.DragQueryFileW(wparam, i, buf, n)
+                    paths.append(buf.value)
+                shell32.DragFinish(wparam)
+                dropped.append(paths)  # picked up by poll(): calling Tk from in here would crash Python
+                return 0
+            return user32.CallWindowProcW(old, h, msg, wparam, lparam)
+
+        widget._drop_proc = WNDPROC(proc)  # keep a reference so it isn't garbage collected
+        old = user32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, ctypes.cast(widget._drop_proc, ctypes.c_void_p))
+        shell32.DragAcceptFiles(hwnd, True)
+        poll()
+        return True
+    except Exception:
+        return False  # drag and drop is a convenience: the buttons still work
+
+
 class FilePicker:
     """Select Files / Select Folder / Add More / Clear row."""
 
@@ -799,15 +863,7 @@ class FilePicker:
         folder = filedialog.askdirectory(title="Pick a folder - every file inside will be loaded")
         if not folder:
             return
-        paths = []
-        if self.recursive.get():
-            for root, dirs, names in os.walk(folder):
-                dirs[:] = [d for d in dirs if not d.startswith(".")]
-                paths += [os.path.join(root, n) for n in names]
-        else:
-            paths = [os.path.join(folder, n) for n in os.listdir(folder) if os.path.isfile(os.path.join(folder, n))]
-        paths = sorted(p for p in paths
-                       if not os.path.basename(p).startswith(".") and os.path.basename(p).lower() not in JUNK)
+        paths = files_in_folder(folder, self.recursive.get())
         if not paths:
             messagebox.showinfo("Empty", "No files found in that folder.")
             return
@@ -1312,8 +1368,33 @@ class App(tk.Tk):
             self.tab_btns.append(b)
         self.current = 0
         self.show_tab(0)
+        # drag files or folders from File Explorer onto the window (Windows)
+        if enable_drop(self, self.on_drop):
+            self.status.config(text="Ready. Tip: you can drag files or folders onto this window")
         # re-check files whenever you come back to the window (e.g. after renaming in Explorer)
         self.bind("<Activate>", self.on_activate)
+
+    def on_drop(self, paths):
+        """Files or folders were dropped on the window: add them to the tab that's showing."""
+        tab = self.current_tab()
+        paths = [os.path.normpath(p) for p in paths if os.path.exists(p)]
+        if tab is self.folders_tab:
+            items = [p for p in paths if os.path.isdir(p)]
+            word = "folder"
+        else:
+            recursive = tab.picker.recursive.get()
+            items = []
+            for p in paths:
+                items += files_in_folder(p, recursive) if os.path.isdir(p) else [p]
+            items = [p for p in items if os.path.basename(p).lower() not in JUNK]
+            word = "file"
+        if not items:
+            self.status.config(text=f"Nothing added: drop {word}s here", style="Muted.TLabel")
+            return
+        before = len(tab.items)
+        tab.load(items, add=True)
+        added = len(tab.items) - before
+        self.status.config(text=f"Added {added} {word}{'s' if added != 1 else ''}", style="Muted.TLabel")
 
     def on_activate(self, e):
         if e.widget is not self:
