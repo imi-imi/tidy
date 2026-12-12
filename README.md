@@ -31,7 +31,9 @@ tidy is free to use under the [MIT license](LICENSE).
 **Rename Files**
 - Add a prefix or suffix (suffixes go before the extension: `Barrel` + `_LOD0` = `Barrel_LOD0.fbx`)
 - Find and replace text anywhere in the name
+- Characters Windows doesn't allow in names (like `: ? * /`) become `_`, so a rename never fails halfway
 - Live preview: changes show in green before anything is touched
+- Name clash warning: if the new name is already taken, the preview shows it in yellow with the real name it will get (like `Barrel (1).fbx`)
 
 **Rename Folders**
 - Same rename tools for folders that already exist
@@ -60,6 +62,12 @@ You only need this if you want to run tidy from the source code or build the exe
 python tidy.py
 ```
 
+**Run the tests:** automatic checks for the rename and grouping logic live in `tests/`. GitHub runs them on every pull request (a green check means they passed). To run them yourself:
+
+```
+python -m unittest discover tests
+```
+
 **Build the exe yourself:**
 
 1. Install Python from [python.org](https://www.python.org/downloads/) and tick **Add python.exe to PATH**.
@@ -75,6 +83,8 @@ Official releases are built automatically by GitHub whenever `VERSION` changes.
 | `tidy.py` | The whole app |
 | `build_exe.bat` | One-click Windows .exe build (uses PyInstaller) |
 | `VERSION` | The current version. Changing it publishes a new release |
+| `tests/test_tidy.py` | Automatic checks for the rename, clash and grouping logic |
+| `.github/workflows/tests.yml` | Runs the tests on GitHub for every pull request |
 | `.github/workflows/release.yml` | Builds `tidy.exe` on GitHub and publishes it as a Release whenever `VERSION` changes |
 | `assets/` | Logo (light and dark), `tidy.ico` for the exe, screenshots |
 | `tools/make_logo.py` | Draws the logo and `tidy.ico` (needs cairocffi) |

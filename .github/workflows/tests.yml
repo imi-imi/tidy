@@ -1,0 +1,27 @@
+# Runs tidy's automatic checks (tests/test_tidy.py) on every pull request and every push to main.
+# A red X on a pull request means something broke. Click "Details" to see which check failed.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run the tests
+        run: python -m unittest discover tests -v

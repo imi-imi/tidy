@@ -114,13 +114,30 @@ def apply_rename(stem, r):
     return stem
 
 
+# Characters Windows doesn't allow in names, plus invisible control characters
+BAD_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+# Names Windows keeps for itself (with or without an extension)
+RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
+
+
+def safe_name(name, fallback):
+    """Swap characters Windows doesn't allow for _, and fix names Windows won't accept."""
+    name = BAD_CHARS_RE.sub("_", name).strip(" .")
+    if name.split(".")[0].strip().upper() in RESERVED:
+        name = "_" + name
+    return name or fallback
+
+
 def rename_file(filename, r):
     stem, ext = os.path.splitext(filename)
-    return (apply_rename(stem, r) or stem) + ext
+    new = apply_rename(stem, r) or stem
+    if new == stem:
+        return filename
+    return safe_name(new + ext, filename)
 
 
 def safe_folder_name(name):
-    return re.sub(r'[<>:"/\\|?*]', "_", name).strip(" .") or "Folder"
+    return safe_name(name, "Folder")
 
 
 def unique_path(path):
@@ -131,6 +148,55 @@ def unique_path(path):
     while os.path.exists(f"{stem} ({i}){ext}"):
         i += 1
     return f"{stem} ({i}){ext}"
+
+
+def find_clashes(plan, copying=False):
+    """Work out where each (src, dst) will really end up, the same way App.execute does.
+    A name that is already taken (on disk, or by an earlier item in the plan) gets " (1)" added.
+    Returns {src: final_dst} for only the items whose name clashes."""
+    key = lambda p: os.path.normcase(os.path.normpath(p))
+    gone, added, clashes = set(), set(), {}
+
+    def taken(p):
+        k = key(p)
+        return k in added or (k not in gone and os.path.exists(p))
+
+    for src, dst in plan:
+        if src.lower() == dst.lower():  # same name, only the case changes: never a clash
+            final = dst
+        else:
+            final = dst
+            if taken(final):
+                stem, ext = os.path.splitext(dst)
+                i = 1
+                while taken(f"{stem} ({i}){ext}"):
+                    i += 1
+                final = f"{stem} ({i}){ext}"
+                clashes[src] = final
+        if not copying:
+            gone.add(key(src))
+        gone.discard(key(final))
+        added.add(key(final))
+    return clashes
+
+
+def mark_clashes(buf, prefix, clashes):
+    """Show the real new name of clashing rows in the preview, colored as a warning."""
+    for n, (par, iid, opts) in enumerate(buf.rows):
+        src = iid[len(prefix):] if iid.startswith(prefix) else None
+        if src in clashes:
+            values = list(opts.get("values", ("",)))
+            values[0] = os.path.basename(clashes[src]) + "   (name taken)"
+            tags = tuple(t for t in opts.get("tags", ()) if t != "changed") + ("clash",)
+            buf.rows[n] = (par, iid, dict(opts, values=tuple(values), tags=tags))
+
+
+def clash_note(n):
+    if not n:
+        return ""
+    return (f"\n\n{n} {'name is' if n == 1 else 'names are'} already taken. "
+            f"{'It' if n == 1 else 'They'} will get a number added, like \"Barrel (1).fbx\" "
+            "(shown in yellow in the preview).")
 
 
 def remap_path(p, pairs):
@@ -444,6 +510,7 @@ def style_tree(tree):
     tree.tag_configure("folder", font=(pick_font(), 10, "bold"))
     tree.tag_configure("empty", foreground=C["muted"])
     tree.tag_configure("missing", foreground=C["red"])
+    tree.tag_configure("clash", foreground=C["yellow"])
 
 
 # ---------------------------------------------------------------- shared widgets
@@ -736,13 +803,16 @@ class Tab(ttk.Frame):
             self.refresh()
         self._last_key = key
 
-    def set_summary(self, text, missing=0):
+    def set_summary(self, text, missing=0, clashes=0):
+        self.clashes = clashes
+        if clashes:
+            text += f"   ·   {clashes} {'name' if clashes == 1 else 'names'} already taken (shown in yellow)"
         if missing:
             text += f"   ·   {missing} not found (shown in red, will be skipped)"
             self.missing_btn.pack(side="right", padx=(0, 10))
         else:
             self.missing_btn.pack_forget()
-        self.summary.config(text=text, style="Warn.TLabel" if missing else "Summary.TLabel")
+        self.summary.config(text=text, style="Warn.TLabel" if (missing or clashes) else "Summary.TLabel")
 
     def remove_missing(self):
         self.items = [p for p in self.items if os.path.exists(p)]
@@ -786,7 +856,7 @@ class Tab(ttk.Frame):
         self.refresh()
 
     def confirm(self):
-        return messagebox.askyesno("Confirm", f"Rename {len(self.plan)} items?")
+        return messagebox.askyesno("Confirm", f"Rename {len(self.plan)} items?" + clash_note(self.clashes))
 
     def copying(self):
         return False
@@ -799,8 +869,8 @@ class RenameFilesTab(Tab):
 
     def build(self):
         self.picker = FilePicker(self, self.load)
-        self.rules = RuleBox(self, "Rename", self.schedule_refresh, hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx")
-        body = card(self, "Preview", "Green = will change.  Select rows + Delete to remove them.", fill="both", expand=True)
+        self.rules = RuleBox(self, "Rename", self.schedule_refresh, hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx.  Characters Windows doesn't allow become _")
+        body = card(self, "Preview", "Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.", fill="both", expand=True)
         frame, self.tree = make_tree(body, ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
         frame.pack(fill="both", expand=True)
         self.tree.bind("<Delete>", self.drop_selected)
@@ -829,7 +899,9 @@ class RenameFilesTab(Tab):
             t.insert("", "end", iid="F::" + p, text="  " + old,
                              values=(new if new != old else "—", os.path.dirname(p)),
                              tags=tags_for(i, new != old))
-        self.set_summary(f"{len(self.plan)} of {len(self.items)} files will be renamed", missing)
+        clashes = find_clashes(self.plan)
+        mark_clashes(t, "F::", clashes)
+        self.set_summary(f"{len(self.plan)} of {len(self.items)} files will be renamed", missing, len(clashes))
 
 
 # ---------------------------------------------------------------- tab 2: rename folders
@@ -846,7 +918,7 @@ class RenameFoldersTab(Tab):
         self.count.pack(side="right")
         ttk.Button(row, text="Clear List", command=lambda: self.load([], False)).pack(side="right", padx=(0, 10))
         self.rules = RuleBox(self, "Rename", self.schedule_refresh)
-        body = card(self, "Preview", "Green = will change.  Select rows + Delete to remove them.", fill="both", expand=True)
+        body = card(self, "Preview", "Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.", fill="both", expand=True)
         frame, self.tree = make_tree(body, ("new", "where"), ("Current folder name", "New name", "Location"), (250, 250, 260))
         frame.pack(fill="both", expand=True)
         self.tree.bind("<Delete>", self.drop_selected)
@@ -894,7 +966,9 @@ class RenameFoldersTab(Tab):
                              tags=tags_for(i, new != old))
         # deepest folders first so a parent rename doesn't break a child's path
         self.plan.sort(key=lambda sd: sd[0].count(os.sep), reverse=True)
-        self.set_summary(f"{len(self.plan)} of {len(self.items)} folders will be renamed", missing)
+        clashes = find_clashes(self.plan)
+        mark_clashes(t, "D::", clashes)
+        self.set_summary(f"{len(self.plan)} of {len(self.items)} folders will be renamed", missing, len(clashes))
 
 
 # ---------------------------------------------------------------- tab 3: create folders
@@ -943,8 +1017,10 @@ class CreateFoldersTab(Tab):
         self.action = tk.StringVar(value="move")
         rb = ttk.Frame(o, style="CardIn.TFrame")
         rb.grid(row=0, column=0, columnspan=3, sticky="w")
-        ttk.Radiobutton(rb, text="Move files", variable=self.action, value="move").pack(side="left")
-        ttk.Radiobutton(rb, text="Copy files", variable=self.action, value="copy").pack(side="left", padx=(16, 0))
+        ttk.Radiobutton(rb, text="Move files", variable=self.action, value="move",
+                        command=self.refresh).pack(side="left")
+        ttk.Radiobutton(rb, text="Copy files", variable=self.action, value="copy",
+                        command=self.refresh).pack(side="left", padx=(16, 0))
         self.skip_singles = tk.BooleanVar(value=False)
         ttk.Checkbutton(o, text="Leave single files out of folders", variable=self.skip_singles,
                         command=self.refresh).grid(row=1, column=0, columnspan=3, sticky="w")
@@ -1038,7 +1114,9 @@ class CreateFoldersTab(Tab):
                                     tags=("empty",))
             for i, p in enumerate(left):
                 t.insert(node, "end", iid="L::" + p, text=os.path.basename(p), tags=tags_for(i))
-        self.set_summary(f"{len(self.plan)} files into {len(groups)} folders", missing)
+        clashes = find_clashes(self.plan, copying=self.copying())
+        mark_clashes(t, "F::", clashes)
+        self.set_summary(f"{len(self.plan)} files into {len(groups)} folders", missing, len(clashes))
 
     def rename_folder(self, _event):
         iid = self.tree.focus()
@@ -1062,7 +1140,7 @@ class CreateFoldersTab(Tab):
     def confirm(self):
         verb = "Copy" if self.copying() else "Move"
         folders = len({os.path.dirname(d) for _, d in self.plan})
-        return messagebox.askyesno("Confirm", f"{verb} {len(self.plan)} files into {folders} folders?")
+        return messagebox.askyesno("Confirm", f"{verb} {len(self.plan)} files into {folders} folders?" + clash_note(self.clashes))
 
 
 # ---------------------------------------------------------------- settings
