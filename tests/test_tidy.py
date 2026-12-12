@@ -147,6 +147,62 @@ class ClashTests(unittest.TestCase):
         self.assertEqual(self.check(["Rock.fbx"], [("Rock.fbx", "Rock_LOD0.fbx")]), {})
 
 
+class FolderListingTests(unittest.TestCase):
+    def test_files_in_folder_skips_hidden_and_junk(self):
+        d = tempfile.mkdtemp()
+        try:
+            for n in ("a.fbx", "b.png", ".hidden", "Thumbs.db", os.path.join("sub", "c.tga")):
+                os.makedirs(os.path.dirname(os.path.join(d, n)), exist_ok=True)
+                open(os.path.join(d, n), "w").close()
+            names = lambda ps: sorted(os.path.relpath(p, d).replace(os.sep, "/") for p in ps)
+            self.assertEqual(names(tidy.files_in_folder(d)), ["a.fbx", "b.png"])
+            self.assertEqual(names(tidy.files_in_folder(d, recursive=True)), ["a.fbx", "b.png", "sub/c.tga"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+@unittest.skipUnless(os.name == "nt", "Windows only")
+class DragDropTests(unittest.TestCase):
+    """Fake a File Explorer drop (a real WM_DROPFILES message) onto the real window."""
+
+    def drop(self, app, paths):
+        import ctypes
+        from ctypes import wintypes
+        k32, user32 = ctypes.windll.kernel32, ctypes.windll.user32
+        k32.GlobalAlloc.restype = ctypes.c_void_p
+        k32.GlobalLock.restype = ctypes.c_void_p
+        k32.GlobalLock.argtypes = (ctypes.c_void_p,)
+        k32.GlobalUnlock.argtypes = (ctypes.c_void_p,)
+        user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        names = ("\0".join(paths) + "\0\0").encode("utf-16-le")
+        header = (20).to_bytes(4, "little") + bytes(8) + bytes(4) + (1).to_bytes(4, "little")  # DROPFILES, wide
+        data = header + names
+        h = k32.GlobalAlloc(0x0042, len(data))
+        ptr = k32.GlobalLock(h)
+        ctypes.memmove(ptr, data, len(data))
+        k32.GlobalUnlock(h)
+        user32.PostMessageW(app.winfo_id(), 0x0233, h, 0)
+        for _ in range(50):
+            app.update()
+
+    def test_drop_files_and_folder(self):
+        d = tempfile.mkdtemp()
+        app = tidy.App()
+        try:
+            for n in ("Barrel.fbx", "Crate.fbx", os.path.join("tex", "T_Barrel.png")):
+                os.makedirs(os.path.dirname(os.path.join(d, n)), exist_ok=True)
+                open(os.path.join(d, n), "w").close()
+            self.drop(app, [os.path.join(d, "Barrel.fbx"), os.path.join(d, "tex")])
+            got = sorted(os.path.basename(p) for p in app.files_tab.items)
+            self.assertEqual(got, ["Barrel.fbx", "T_Barrel.png"])
+            app.show_tab(1)  # Rename Folders takes only folders
+            self.drop(app, [os.path.join(d, "Crate.fbx"), os.path.join(d, "tex")])
+            self.assertEqual([os.path.basename(p) for p in app.folders_tab.items], ["tex"])
+        finally:
+            app.destroy()
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class VersionTests(unittest.TestCase):
     def test_app_version_matches_version_file(self):
         with open(os.path.join(ROOT, "VERSION"), encoding="utf-8") as f:

@@ -51,6 +51,7 @@ tidy is free to use under the [MIT license](LICENSE).
 - Files that were moved, renamed or deleted outside the app show in red and are skipped
 - The list clears after each run
 - **Undo Last Action** puts everything back
+- **Drag and drop** (Windows): drop files or folders from File Explorer onto the window to add them to the tab you're on
 
 ## For developers
 
