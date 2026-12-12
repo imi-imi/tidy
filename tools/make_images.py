@@ -77,6 +77,34 @@ def radio(on, fill, ring):
     return im.resize((w, h), Image.LANCZOS)
 
 
+def theme_icon(kind, color, size=16):
+    """System / Light / Dark icons for the theme menu. Transparent, so they sit on any background."""
+    import math
+    n = size * S
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    c, col, w = n / 2, rgba(color), int(1.6 * S)
+    if kind == "light":   # sun: dot + 8 rays
+        r = n * 0.2
+        d.ellipse([c - r, c - r, c + r, c + r], fill=col)
+        for i in range(8):
+            a = i * math.pi / 4
+            x0, y0 = c + math.cos(a) * n * 0.33, c + math.sin(a) * n * 0.33
+            x1, y1 = c + math.cos(a) * n * 0.46, c + math.sin(a) * n * 0.46
+            d.line([(x0, y0), (x1, y1)], fill=col, width=w)
+    elif kind == "dark":  # moon: a circle with a bite taken out
+        r = n * 0.38
+        d.ellipse([c - r, c - r, c + r, c + r], fill=col)
+        bite = Image.new("L", (n, n), 0)
+        ImageDraw.Draw(bite).ellipse([c - r + n * 0.26, c - r - n * 0.14, c + r + n * 0.26, c + r - n * 0.14], fill=255)
+        im.putalpha(Image.composite(Image.new("L", (n, n), 0), im.getchannel("A"), bite))
+    else:                 # system: ring with the left half filled (follows the computer)
+        r = n * 0.38
+        d.ellipse([c - r, c - r, c + r, c + r], outline=col, width=w)
+        d.pieslice([c - r, c - r, c + r, c + r], 90, 270, fill=col)
+    return im.resize((size, size), Image.LANCZOS)
+
+
 def on(im, bg):
     """Blend onto the color behind it so the image is solid (much faster for Tk to draw)."""
     base = Image.new("RGBA", im.size, rgba(bg))
@@ -113,6 +141,8 @@ def pieces(P):
         out["rad_off" + sfx] = on(radio(False, P["field"], P["border"]), P[where])
         out["rad_hov" + sfx] = on(radio(False, P["hover"], P["border"]), P[where])
         out["rad_on" + sfx] = on(radio(True, P["accent"], None), P[where])
+    for kind in ("system", "light", "dark"):
+        out["ico_" + kind] = theme_icon(kind, P["text"])
     return out
 
 
