@@ -292,6 +292,11 @@ class WorkflowTests(unittest.TestCase):
             if w["starter"]:
                 self.assertTrue(set(w["starter"]["rules"]) <= set(tidy.RULE_KEYS), w["id"])
 
+    def test_switching_workflow_loads_its_starter(self):
+        self.assertEqual(tidy.starter_rules("photo"), rules(pre="{date}_", find="IMG_"))
+        self.assertEqual(tidy.starter_rules("3d")["types"], tidy.get_workflow("3d")["starter"]["rules"]["types"])
+        self.assertEqual(tidy.starter_rules("general"), rules())  # General has none: boxes are emptied
+
     def test_unknown_workflow_falls_back_to_general(self):
         self.assertEqual(tidy.get_workflow("gone")["id"], "general")
 

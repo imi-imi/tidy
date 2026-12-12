@@ -137,6 +137,12 @@ WORKFLOWS = [
 DEFAULT_WORKFLOW = "general"
 
 
+def starter_rules(wid):
+    """The rename rules of the Workflow's starter preset, with every box listed (empty if it has none)."""
+    starter = get_workflow(wid).get("starter") or {}
+    return {k: starter.get("rules", {}).get(k, "") for k in RULE_KEYS}
+
+
 def get_workflow(wid):
     """The Workflow with this id, or General if it's unknown (e.g. one that was removed)."""
     return next((w for w in WORKFLOWS if w["id"] == wid), WORKFLOWS[0])
@@ -1679,8 +1685,10 @@ class App(tk.Tk):
         save_settings(self.settings)
         self.mark_workflow()
         self.create_tab.apply_workflow(wf)
-        self.status.config(text=f"Workflow: {wf['name']}.  Presets and Create Folders suggestions updated.",
-                           style="Muted.TLabel")
+        # the Workflow's starter preset goes into the Rename Files boxes (General has none, so they're emptied)
+        self.files_tab.rules.set(starter_rules(wf["id"]))
+        loaded = f"Loaded the ★ {wf['starter']['name']} preset." if wf.get("starter") else "Rename boxes cleared."
+        self.status.config(text=f"Workflow: {wf['name']}.  {loaded}", style="Muted.TLabel")
 
     def toggle_all_presets(self):
         self.settings["show_all_presets"] = not self.settings.get("show_all_presets", False)
