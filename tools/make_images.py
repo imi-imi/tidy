@@ -111,6 +111,30 @@ def theme_icon(kind, color, size=16):
     return im.resize((size, size), Image.LANCZOS)
 
 
+def tick(color, size=16):
+    """A smooth check mark (drawn big, then shrunk), transparent so it sits on any row color."""
+    n = size * S
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    pts = [(n * 0.18, n * 0.52), (n * 0.41, n * 0.74), (n * 0.82, n * 0.28)]
+    ImageDraw.Draw(im).line(pts, fill=rgba(color), width=int(2.2 * S), joint="curve")
+    return im.resize((size, size), Image.LANCZOS)
+
+
+def menu_check(on, P, size=18):
+    """A clear checkbox for menus: thick outlined box when off, blue box with a white tick when on."""
+    n, b = size * S, 16 * S
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    o = (n - b) / 2
+    if on:
+        d.rounded_rectangle([o, o, o + b - 1, o + b - 1], 4 * S, fill=rgba(P["accent"]))
+        pts = [(o + 3.6 * S, o + 8.4 * S), (o + 6.8 * S, o + 11.4 * S), (o + 12.4 * S, o + 4.8 * S)]
+        d.line(pts, fill=(255, 255, 255, 255), width=int(2.2 * S), joint="curve")
+    else:
+        d.rounded_rectangle([o, o, o + b - 1, o + b - 1], 4 * S, outline=rgba(P["muted"]), width=int(2 * S))
+    return im.resize((size, size), Image.LANCZOS)
+
+
 def on(im, bg):
     """Blend onto the color behind it so the image is solid (much faster for Tk to draw)."""
     base = Image.new("RGBA", im.size, rgba(bg))
@@ -177,6 +201,9 @@ def pieces(P):
     out["popup"] = keyed(rrect(POPUP_W, POPUP_H, 10, P["card"], P["border"], 1.0), P["bg"])
     out["sb_thumb"] = scroll_thumb(P["border"], P["card"])
     out["sb_thumb_h"] = scroll_thumb(mix(P["border"], P["muted"], 0.45), P["card"])
+    out["tick"] = tick(P["accent2"])
+    out["menu_chk_on"] = menu_check(True, P)
+    out["menu_chk_off"] = menu_check(False, P)
     for kind in ("system", "light", "grey", "dark"):
         out["ico_" + kind] = theme_icon(kind, P["text"])
     return out
