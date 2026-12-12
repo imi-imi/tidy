@@ -2,7 +2,7 @@
 
 # tidy
 
-An app for everyday file organization, made with creatives in mind. Rename files and folders in bulk, sort files into folders by name, and keep your folders clean, whether it's 3D assets, photos, audio or plain old documents.
+An app for everyday file organization, made with creatives in mind. Bulk rename files and folders, and sort files into folders by name.
 
 [![Download tidy.exe for Windows](https://img.shields.io/badge/Download-tidy.exe%20for%20Windows-2563eb?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)
 
