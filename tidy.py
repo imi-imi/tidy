@@ -20,8 +20,6 @@ APP_VERSION = "1.2.1"   # keep in step with the VERSION file
 REPO_URL = "https://github.com/imi-imi/tidy"
 
 ABOUT_TEXT = (
-    "Hi, I'm Mimi and I work as a 3D Artist. I created tidy as a tool to organize my own work "
-    "when packaging or organizing assets.",
     "This tool helps you bulk rename, create folders, and keep your folders clean.",
 )
 
