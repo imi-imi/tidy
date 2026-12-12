@@ -261,6 +261,12 @@ class TypePrefixAndDateTests(unittest.TestCase):
         self.assertEqual(tidy.rename_file("Barrel_Normal.PNG", rules(types=self.TYPES)), "T_Barrel_Normal.PNG")
         self.assertEqual(tidy.rename_file("Barrel.wav", rules(types=self.TYPES)), "Barrel.wav")
 
+    def test_frame_numbers_stay_at_the_end(self):
+        self.assertEqual(tidy.rename_file("AGM_067_0010_plate.1001.exr", rules(suf="_v001")),
+                         "AGM_067_0010_plate_v001.1001.exr")
+        self.assertEqual(tidy.rename_file("Barrel.0001.png", rules(pre="T_")), "T_Barrel.0001.png")
+        self.assertEqual(tidy.rename_file("Barrel_v001.nk", rules(suf="_v001")), "Barrel_v001.nk")
+
     def test_prefix_by_type_skips_files_that_have_it(self):
         self.assertEqual(tidy.rename_file("SM_Barrel.fbx", rules(types=self.TYPES)), "SM_Barrel.fbx")
         self.assertEqual(tidy.rename_file("sm_Barrel.fbx", rules(types=self.TYPES)), "sm_Barrel.fbx")
@@ -302,6 +308,25 @@ class WorkflowTests(unittest.TestCase):
         self.assertIsNone(tidy.last_setup({"last_rules": rules(), "last_preset": None}))
         saved = {"last_rules": {"pre": "SM_"}, "last_preset": "My meshes"}
         self.assertEqual(tidy.last_setup(saved), (rules(pre="SM_"), "My meshes"))
+
+    def test_vfx_groups_by_shot_and_keeps_shot_numbers(self):
+        files = ["AGM_067_0010_comp_v001.nk", "AGM_067_0010_plate.1001.exr", "AGM_067_0010_plate.1002.exr",
+                 "AGM_067_0020_comp_v003.nk", "AGM_067_0020_light_v002.0001.exr"]
+        groups = tidy.group_similar(files, tidy.get_workflow("vfx")["folders"]["parts"])
+        self.assertEqual(sorted(groups), ["AGM_067_0010", "AGM_067_0020"])
+        self.assertEqual(len(groups["AGM_067_0010"]), 3)
+
+    def test_picker_tiles_stay_balanced(self):
+        def rows(n):
+            layout = tidy.tile_layout(list(range(n)), 2)
+            self.assertEqual(sorted(i for i, *_ in layout), list(range(n)))
+            per_row = {}
+            for _i, _w, r, _c, span in layout:
+                per_row[r] = per_row.get(r, 0) + span
+            return list(per_row.values())
+        self.assertEqual(rows(4), [2, 2])
+        self.assertEqual(rows(5), [2, 2, 2])  # first tile spans the top row
+        self.assertEqual(rows(3), [2, 2])
 
     def test_unknown_workflow_falls_back_to_general(self):
         self.assertEqual(tidy.get_workflow("gone")["id"], "general")

@@ -8,6 +8,7 @@ Currently, tidy has Workflows for everyday files, as well as specialties such as
 - **3D Art**
 - **Photography**
 - **Audio & SFX**
+- **Video & VFX**
 
 [![Download tidy.exe for Windows](https://img.shields.io/badge/Download-tidy.exe%20for%20Windows-2563eb?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)
 
@@ -26,7 +27,7 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 ## Features
 
 **Workflows**
-- The first time tidy opens it asks **Choose your Workflow**: General, 3D Art, Photography or Audio & SFX
+- The first time tidy opens it asks **Choose your Workflow**: General, 3D Art, Photography, Audio & SFX or Video & VFX
 - A Workflow fills in starting suggestions for that kind of work. Nothing is locked: change any box, or switch Workflow any time with the button at the top right
 - Switching Workflow loads its starter preset into the Rename Files boxes (General empties them)
 - tidy remembers your last Workflow, the last preset you loaded (starter or your own) and what's in the Rename Files boxes, and puts them back next time it opens
@@ -34,6 +35,7 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
   - 3D Art: type prefixes, `Barrel.fbx` → `SM_Barrel.fbx`, `Barrel_Normal.png` → `T_Barrel_Normal.png`
   - Photography: date first, `IMG_0042.CR3` → `2026-03-14_0042.CR3`, and Create Folders makes a folder per day
   - Audio & SFX: UCS style (Universal Category System, the sound library standard), adds your `_CreatorID_SourceID` to the end
+  - Video & VFX: show, scene, shot and version, adds `_v001`, and Create Folders makes a folder per shot (`AGM_067_0010_comp_v001.nk` goes into `AGM_067_0010`)
 - The Presets menu shows the starter plus presets you saved in that Workflow. Tick **Show presets from all Workflows** in the Workflow menu to see everything
 
 **Rename Files**
@@ -41,6 +43,7 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 - Find and replace text anywhere in the name
 - **Prefix by type:** a different prefix per file type, like `SM_ .fbx .obj, T_ .png .tga`. Files that already have it are skipped
 - `{date}` in any box becomes the file's date, like `2026-03-14`
+- Frame numbers in image sequences stay at the end: `plate.1001.exr` + `_v001` = `plate_v001.1001.exr`
 - Characters Windows doesn't allow in names (like `: ? * /`) become `_`, so a rename never fails halfway
 - Live preview: changes show in green before anything is touched
 - **Presets:** save a rename setup under your own name and load it again on any tab. Presets are saved only on your computer
