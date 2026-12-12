@@ -24,24 +24,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          # run a command; if it fails, report its exact output as an error annotation and stop
+          run() { out=$("$@" 2>&1); rc=$?; echo "$out"; if [ $rc -ne 0 ]; then echo "::error::[$*] ${out//$'\n'/ | }"; exit 1; fi; }
           notes() { git log -1 --format=%B "$1" | grep -v -e '^Co-Authored-By:' -e '^Claude-Session:' || true; }
+          echo "::notice::tags here: $(git tag | tr '\n' ' ')"
 
           move() {   # move OLD NEW LATEST
             old=$1; new=$2; latest=$3
-            if ! gh release view "$old" >/dev/null 2>&1; then echo "skip $old (not found)"; return; fi
-            sha=$(git rev-list -n 1 "$old")
+            if ! gh release view "$old" >/dev/null 2>&1; then echo "::notice::skip $old (not found)"; return; fi
+            sha=$(git rev-list -n 1 "$old" 2>&1) || { echo "::error::no commit for $old: $sha"; exit 1; }
             mkdir -p "dl/$new"
-            gh release download "$old" -p tidy.exe -D "dl/$new" --clobber
+            run gh release download "$old" -p tidy.exe -D "dl/$new" --clobber
             notes "$sha" > "dl/$new/notes.md"
             if [ "$old" = "$new" ]; then
-              gh release delete "$old" --yes --cleanup-tag
-              gh release create "$new" "dl/$new/tidy.exe" --target "$sha" --title "tidy $new" --notes-file "dl/$new/notes.md" --latest="$latest"
+              run gh release delete "$old" --yes --cleanup-tag
+              run gh release create "$new" "dl/$new/tidy.exe" --target "$sha" --title "tidy $new" --notes-file "dl/$new/notes.md" --latest="$latest"
             else
-              gh release create "$new" "dl/$new/tidy.exe" --target "$sha" --title "tidy $new" --notes-file "dl/$new/notes.md" --latest="$latest"
-              gh release delete "$old" --yes --cleanup-tag
+              if ! gh release view "$new" >/dev/null 2>&1; then
+                run gh release create "$new" "dl/$new/tidy.exe" --target "$sha" --title "tidy $new" --notes-file "dl/$new/notes.md" --latest="$latest"
+              fi
+              run gh release delete "$old" --yes --cleanup-tag
             fi
-            echo "$old -> $new ($sha)"
+            echo "::notice::$old -> $new ($sha)"
           }
 
           move v1.0.0 v0.0.1 false
