@@ -337,6 +337,24 @@ def pick_font():
     return "TkDefaultFont"
 
 
+def draw_offscreen(root):
+    """Windows only: draw the whole window off-screen first, then show it in one go.
+    Without this, Windows paints each part of a page separately when you switch tabs,
+    so the page seems to load in piece by piece."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        root.update_idletasks()  # make sure the real window exists
+        hwnd = user32.GetParent(root.winfo_id())  # Tk's outer window
+        GWL_EXSTYLE, WS_EX_COMPOSITED = -20, 0x02000000
+        style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_COMPOSITED)
+    except Exception:
+        pass  # only a visual nicety: never stop the app over it
+
+
 def system_prefers_light():
     """Read the Windows / Mac light-dark setting. Falls back to dark."""
     try:
@@ -1178,6 +1196,7 @@ class App(tk.Tk):
         self.mode = self.resolved_mode()
         set_theme(self, self.mode)
         self.iconphoto(True, *[self.logo_imgs[k] for k in ("256", "64", "32", "16")])
+        draw_offscreen(self)
         self.undo_log = []  # (src, dst, was_copy)
 
         head = ttk.Frame(self, padding=(22, 16, 22, 6))
@@ -1265,10 +1284,11 @@ class App(tk.Tk):
 
     def show_tab(self, i):
         self.current = i
+        self.tabs[i].refresh_if_changed()  # update the list before the page is shown, not after
         self.tabs[i].tkraise()
         for j, b in enumerate(self.tab_btns):
             b.state(["selected"] if j == i else ["!selected"])
-        self.tabs[i].refresh_if_changed()
+        self.update_idletasks()  # draw the new page now, in one pass
 
     def current_tab(self):
         return self.tabs[self.current]
