@@ -98,6 +98,11 @@ def theme_icon(kind, color, size=16):
         bite = Image.new("L", (n, n), 0)
         ImageDraw.Draw(bite).ellipse([c - r + n * 0.26, c - r - n * 0.14, c + r + n * 0.26, c + r - n * 0.14], fill=255)
         im.putalpha(Image.composite(Image.new("L", (n, n), 0), im.getchannel("A"), bite))
+    elif kind == "grey":  # grey: a ring around a soft dot (in between light and dark)
+        r = n * 0.38
+        d.ellipse([c - r, c - r, c + r, c + r], outline=col, width=w)
+        r2 = n * 0.2
+        d.ellipse([c - r2, c - r2, c + r2, c + r2], fill=col[:3] + (150,))
     else:                 # system: ring with the left half filled (follows the computer)
         r = n * 0.38
         d.ellipse([c - r, c - r, c + r, c + r], outline=col, width=w)
@@ -141,7 +146,7 @@ def pieces(P):
         out["rad_off" + sfx] = on(radio(False, P["field"], P["border"]), P[where])
         out["rad_hov" + sfx] = on(radio(False, P["hover"], P["border"]), P[where])
         out["rad_on" + sfx] = on(radio(True, P["accent"], None), P[where])
-    for kind in ("system", "light", "dark"):
+    for kind in ("system", "light", "grey", "dark"):
         out["ico_" + kind] = theme_icon(kind, P["text"])
     return out
 
@@ -163,7 +168,7 @@ def main():
     lines.append("}")
     # logos: header (40px) and window/taskbar icons
     lines.append("LOGO = {")
-    for mode in palettes:
+    for mode in ("dark", "light"):  # other palettes (grey) reuse the dark logo
         lines.append(f'    "{mode}": {{')
         for size in (16, 32, 40, 64, 256):
             data = base64.b64encode(make_logo.png(mode, size)).decode()
