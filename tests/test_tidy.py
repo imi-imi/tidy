@@ -206,6 +206,38 @@ class DragDropTests(unittest.TestCase):
             shutil.rmtree(d, ignore_errors=True)
 
 
+class PresetTests(unittest.TestCase):
+    def test_save_load_delete(self):
+        settings = {"view": "dark"}
+        tidy.save_preset(settings, "Textures", rules(pre="T_"))
+        tidy.save_preset(settings, "a meshes", rules(pre="SM_", suf="_LOD0"))
+        self.assertEqual(tidy.preset_names(settings), ["a meshes", "Textures"])
+        self.assertEqual(settings["presets"][0]["rules"], rules(pre="SM_", suf="_LOD0"))
+        tidy.delete_preset(settings, "Textures")
+        self.assertEqual(tidy.preset_names(settings), ["a meshes"])
+        self.assertEqual(settings["view"], "dark")
+
+    def test_same_name_replaces(self):
+        settings = {}
+        tidy.save_preset(settings, "Textures", rules(pre="T_"))
+        tidy.save_preset(settings, "textures", rules(pre="TX_"))
+        self.assertEqual(len(settings["presets"]), 1)
+        self.assertEqual(settings["presets"][0]["rules"]["pre"], "TX_")
+
+    def test_saved_to_settings_file(self):
+        d = tempfile.mkdtemp()
+        old = tidy.settings_path
+        tidy.settings_path = lambda: os.path.join(d, "tidy", "settings.json")
+        try:
+            settings = tidy.load_settings()
+            tidy.save_preset(settings, "Mine", rules(find="_Rough", repl="_Roughness"))
+            tidy.save_settings(settings)
+            self.assertEqual(tidy.preset_names(tidy.load_settings()), ["Mine"])
+        finally:
+            tidy.settings_path = old
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class VersionTests(unittest.TestCase):
     def test_app_version_matches_version_file(self):
         with open(os.path.join(ROOT, "VERSION"), encoding="utf-8") as f:

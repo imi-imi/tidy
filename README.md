@@ -33,6 +33,7 @@ tidy is free to use under the [MIT license](LICENSE).
 - Find and replace text anywhere in the name
 - Characters Windows doesn't allow in names (like `: ? * /`) become `_`, so a rename never fails halfway
 - Live preview: changes show in green before anything is touched
+- **Presets:** save a rename setup under your own name and load it again on any tab. Presets are saved only on your computer
 - Name clash warning: if the new name is already taken, the preview shows it in yellow with the real name it will get (like `Barrel (1).fbx`)
 
 **Rename Folders**

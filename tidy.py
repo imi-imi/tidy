@@ -552,6 +552,8 @@ class RuleBox:
         body.columnconfigure(1, weight=1)
         body.columnconfigure(3, weight=1)
         ttk.Button(body, text="Clear", width=6, style="Ghost.TButton", command=self.clear).grid(row=0, column=4, padx=(12, 0))
+        self.preset_btn = ttk.Button(body, text="Presets ▾", style="Ghost.TButton", command=self.show_presets)
+        self.preset_btn.grid(row=1, column=4, padx=(12, 0))
         for v in self.vars.values():
             v.trace_add("write", lambda *_: on_change())
 
@@ -561,6 +563,55 @@ class RuleBox:
     def clear(self):
         for v in self.vars.values():
             v.set("")
+
+    def set(self, rules):
+        for k, v in self.vars.items():
+            v.set(rules.get(k, ""))
+
+    # ---- presets: rename setups you save yourself, kept in tidy's settings file on this computer
+    def show_presets(self):
+        app = self.preset_btn.winfo_toplevel()
+        presets = app.settings.get("presets", [])
+        m = tk.Menu(app, tearoff=False, bg=C["card"], fg=C["text"], activebackground=C["sel"],
+                    activeforeground="#ffffff", bd=0)
+        if presets:
+            for p in presets:
+                m.add_command(label=p["name"], command=lambda p=p: self.set(p.get("rules", {})))
+        else:
+            m.add_command(label="No presets yet", state="disabled")
+        m.add_separator()
+        m.add_command(label="Save these settings as a preset...", command=self.save_preset)
+        if presets:
+            dm = tk.Menu(m, tearoff=False, bg=C["card"], fg=C["text"], activebackground=C["sel"],
+                         activeforeground="#ffffff", bd=0)
+            for p in presets:
+                dm.add_command(label=p["name"], command=lambda n=p["name"]: self.delete_preset(n))
+            m.add_cascade(label="Delete a preset", menu=dm)
+        b = self.preset_btn
+        m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+
+    def save_preset(self):
+        app = self.preset_btn.winfo_toplevel()
+        rules = self.get()
+        if not any(rules.values()):
+            messagebox.showinfo("Nothing to save", "Fill in at least one box first, then save it as a preset.")
+            return
+        d = TextDialog(app, "Save preset", "Name this preset (it's saved only on this computer):")
+        if not d.result:
+            return
+        if d.result.lower() in (n.lower() for n in preset_names(app.settings)):
+            if not messagebox.askyesno("Replace preset", f'A preset called "{d.result}" already exists. Replace it?'):
+                return
+        save_preset(app.settings, d.result, rules)
+        save_settings(app.settings)
+        app.status.config(text=f'Saved preset "{d.result}"', style="Muted.TLabel")
+
+    def delete_preset(self, name):
+        app = self.preset_btn.winfo_toplevel()
+        if messagebox.askyesno("Delete preset", f'Delete the preset "{name}"?'):
+            delete_preset(app.settings, name)
+            save_settings(app.settings)
+            app.status.config(text=f'Deleted preset "{name}"', style="Muted.TLabel")
 
 
 def make_tree(parent, columns, headings, widths):
@@ -1226,6 +1277,22 @@ def load_settings():
             return json.load(f)
     except Exception:
         return {}
+
+
+def preset_names(settings):
+    return [p["name"] for p in settings.get("presets", [])]
+
+
+def save_preset(settings, name, rules):
+    """Add a preset, or replace the one with the same name (ignoring case). Kept in name order.
+    Each preset is {"name": ..., "rules": {pre, suf, find, repl}}; more fields can be added later."""
+    presets = [p for p in settings.get("presets", []) if p["name"].lower() != name.lower()]
+    presets.append({"name": name, "rules": {k: rules.get(k, "") for k in RULE_KEYS}})
+    settings["presets"] = sorted(presets, key=lambda p: p["name"].lower())
+
+
+def delete_preset(settings, name):
+    settings["presets"] = [p for p in settings.get("presets", []) if p["name"] != name]
 
 
 def save_settings(data):
