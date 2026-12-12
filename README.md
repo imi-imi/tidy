@@ -4,6 +4,10 @@
 
 A program to rename and organize selected files and folders on your computer.
 
+[![Download tidy.exe for Windows](https://img.shields.io/badge/Download-tidy.exe%20for%20Windows-2563eb?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)
+
+No install needed: download it and double-click. tidy is still early (version 0.0.x), so expect changes.
+
 Rename files and folders in bulk, or sort files into folders by name. Built for organizing 3D and game-art assets (meshes, textures, source files), but it works on any files.
 
 | Dark | Light |
@@ -12,9 +16,15 @@ Rename files and folders in bulk, or sort files into folders by name. Built for 
 
 ## Download
 
-**[Download tidy.exe](https://github.com/imi-imi/tidy/releases/latest)** (Windows, no install needed)
+**[Download tidy.exe](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)** (Windows, no install needed). All versions are on the [Releases page](https://github.com/imi-imi/tidy/releases).
 
 Windows may show "Windows protected your PC" the first time, because the exe isn't signed. Click **More info > Run anyway**.
+
+## About
+
+Hi, I'm Mimi and I work as a 3D Artist. I created tidy as a tool to organize my own work when packaging or organizing assets. This tool helps you bulk rename, create folders, and keep your folders clean.
+
+tidy is free to use.
 
 ## Features
 
@@ -34,6 +44,7 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 - Move or copy, choose where the folders go, and rename the folders as they're made
 
 **Everywhere**
+- **About:** who made tidy and the version number (top right)
 - **View:** System, Light or Dark (top right). System follows your Windows or Mac setting. Your choice is remembered
 - Files that were moved, renamed or deleted outside the app show in red and are skipped
 - The list clears after each run

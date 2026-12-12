@@ -43,5 +43,5 @@ jobs:
             echo "Release $TAG already exists, replacing its tidy.exe"
             gh release upload "$TAG" dist/tidy.exe --clobber
           else
-            gh release create "$TAG" dist/tidy.exe --target "$GITHUB_SHA" --title "tidy $TAG" --generate-notes
+            gh release create "$TAG" dist/tidy.exe --target "$GITHUB_SHA" --title "tidy $TAG" --generate-notes --latest
           fi

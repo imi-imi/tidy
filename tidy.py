@@ -12,8 +12,18 @@ import os
 import re
 import shutil
 import tkinter as tk
+import webbrowser
 import tkinter.font as tkfont
 from tkinter import ttk, filedialog, messagebox
+
+APP_VERSION = "0.0.5"   # keep in step with the VERSION file
+REPO_URL = "https://github.com/imi-imi/tidy"
+
+ABOUT_TEXT = (
+    "Hi, I'm Mimi and I work as a 3D Artist. I created tidy as a tool to organize my own work "
+    "when packaging or organizing assets.",
+    "This tool helps you bulk rename, create folders, and keep your folders clean.",
+)
 
 SPLIT_RE = re.compile(r"[_\-\.\s]+")
 VERSION_RE = re.compile(r"^(v?\d+|[a-z])$", re.IGNORECASE)  # 01, v02, 3, a
@@ -376,6 +386,9 @@ def set_theme(root, mode):
     s.configure("Pill.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, 9, "bold"), padding=(12, 5))
     s.configure("Summary.TLabel", background=C["bg"], foreground=C["muted"], font=(F, 10))
     s.configure("Warn.TLabel", background=C["bg"], foreground=C["red"], font=(F, 10))
+    s.configure("AboutTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, 20, "bold"))
+    s.configure("AboutBody.TLabel", background=C["card"], foreground=C["text"], font=(F, 10))
+    s.configure("AboutFree.TLabel", background=C["card"], foreground=C["yellow"], font=(F, 10, "bold"))
 
     # buttons (the rounded image draws the shape; background = whatever is behind the button)
     for style, behind, fg, font, pad in (
@@ -587,6 +600,44 @@ class TextDialog(tk.Toplevel):
     def ok(self):
         self.result = self.var.get().strip()
         self.destroy()
+
+
+class AboutDialog(tk.Toplevel):
+    """Small themed 'About tidy' window."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.title("About tidy")
+        self.configure(bg=C["card"])
+        self.resizable(False, False)
+        self.transient(parent)
+        body = ttk.Frame(self, style="CardIn.TFrame", padding=(28, 24))
+        body.pack(fill="both", expand=True)
+
+        top = ttk.Frame(body, style="CardIn.TFrame")
+        top.pack(fill="x")
+        ttk.Label(top, image=parent.logo_imgs["64"], style="Card.TLabel").pack(side="left")
+        names = ttk.Frame(top, style="CardIn.TFrame")
+        names.pack(side="left", padx=14)
+        ttk.Label(names, text="tidy", style="AboutTitle.TLabel").pack(anchor="w")
+        ttk.Label(names, text=f"Version {APP_VERSION}", style="CardHint.TLabel").pack(anchor="w")
+
+        for para in ABOUT_TEXT:
+            ttk.Label(body, text=para, style="AboutBody.TLabel", wraplength=400, justify="left").pack(
+                anchor="w", pady=(16, 0))
+        ttk.Label(body, text="✦  Free to use", style="AboutFree.TLabel").pack(anchor="w", pady=(16, 0))
+
+        btns = ttk.Frame(body, style="CardIn.TFrame")
+        btns.pack(fill="x", pady=(22, 0))
+        ttk.Button(btns, text="View on GitHub", style="Card.TButton",
+                   command=lambda: webbrowser.open(REPO_URL)).pack(side="left")
+        ttk.Button(btns, text="Close", style="CardAccent.TButton", command=self.destroy).pack(side="right")
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.update_idletasks()
+        x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 3
+        self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        self.grab_set()
 
 
 class FilePicker:
@@ -1068,6 +1119,8 @@ class App(tk.Tk):
             b.pack(side="right", padx=(4, 0))
             self.view_btns[key] = b
         ttk.Label(head, text="View", style="Muted.TLabel").pack(side="right", padx=(0, 6))
+        ttk.Button(head, text="About", style="Seg.TButton", takefocus=False, width=7,
+                   command=lambda: AboutDialog(self)).pack(side="right", padx=(0, 18))
         self.mark_view()
 
         bar = ttk.Frame(self, padding=(22, 8, 22, 12))
