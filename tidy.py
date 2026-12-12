@@ -160,6 +160,12 @@ WORKFLOWS = [
      "folders": {"group_by": "similar", "parts": 1, "ignore": "", "prefixes": ""},
      "starter": {"name": "UCS style (add CreatorID_SourceID)",
                  "rules": {"suf": "_CreatorID_SourceID"}}},
+    {"id": "vfx", "name": "Video & VFX", "group": "Creative",
+     "blurb": "Shot names and versions, a folder per shot",
+     # show_scene_shot = 3 parts, e.g. AGM_067_0010_comp_v001 goes into AGM_067_0010
+     "folders": {"group_by": "similar", "parts": 3, "ignore": "", "prefixes": ""},
+     "starter": {"name": "Version suffix (_v001)",
+                 "rules": {"suf": "_v001"}}},
 ]
 DEFAULT_WORKFLOW = "general"
 
@@ -246,10 +252,16 @@ def safe_name(name, fallback):
     return name or fallback
 
 
+FRAME_RE = re.compile(r"^(.+?)(\.\d+)$")  # image sequences: Barrel.0001.exr, shot_plate.1001.exr
+
+
 def rename_file(filename, r, path=None):
-    """path (optional) is where the file is now, so {date} can use the file's own date."""
+    """path (optional) is where the file is now, so {date} can use the file's own date.
+    A frame number before the extension stays at the end: plate.1001.exr + _v001 = plate_v001.1001.exr"""
     stem, ext = os.path.splitext(filename)
-    new = apply_rename(stem, r, file_date(path) if path else None, ext) or stem
+    m = FRAME_RE.match(stem)
+    base, frame = (m.group(1), m.group(2)) if m else (stem, "")
+    new = (apply_rename(base, r, file_date(path) if path else None, ext) or base) + frame
     if new == stem:
         return filename
     return safe_name(new + ext, filename)
@@ -1052,6 +1064,20 @@ class TextDialog(tk.Toplevel):
         self.destroy()
 
 
+def tile_layout(items, cols=2):
+    """Where each tile goes: (index, item, row, column, columnspan). If the tiles don't fill the last row,
+    the first tile spans the whole top row instead, so every other row is full."""
+    out, extra = [], len(items) % cols
+    start = 0
+    if extra:
+        out.append((0, items[0], 0, 0, cols))
+        start = 1
+    for i in range(start, len(items)):
+        r, c = divmod(i - start, cols)
+        out.append((i, items[i], r + (1 if start else 0), c, 1))
+    return out
+
+
 class WorkflowDialog(tk.Toplevel):
     """'Choose your Workflow': shown the first time tidy opens. Built from WORKFLOWS, so new ones appear here."""
 
@@ -1074,15 +1100,17 @@ class WorkflowDialog(tk.Toplevel):
                  bg=C["card"], fg=C["muted"], font=(F, 10), anchor="w", justify="left", wraplength=620
                  ).pack(fill="x", pady=(4, 14))
         # an even grid, two per row, in the order of WORKFLOWS. Tiles are tidy's own rounded buttons:
-        # the chosen one turns blue like the selected tab.
+        # the chosen one turns blue like the selected tab. With an odd number, the first one (General)
+        # takes the whole top row so the rest stay in even pairs.
         grid = tk.Frame(body, bg=C["card"])
         grid.pack(fill="x")
         cols = 2
-        for i, w in enumerate(WORKFLOWS):
-            r, c = divmod(i, cols)
+        for i, w, r, c, span in tile_layout(WORKFLOWS, cols):
             tile = ttk.Button(grid, text=f"{w['name']}\n{w['blurb']}", style="Tile.TButton", takefocus=False,
                               command=lambda i=w["id"]: self.pick(i))
-            tile.grid(row=r, column=c, sticky="nsew", padx=(0 if c == 0 else 5, 5 if c < cols - 1 else 0), pady=5)
+            last = c + span >= cols
+            tile.grid(row=r, column=c, columnspan=span, sticky="nsew",
+                      padx=(0 if c == 0 else 5, 0 if last else 5), pady=5)
             tile.bind("<Double-Button-1>", lambda _e, i=w["id"]: (self.pick(i), self.ok()))
             self.tiles[w["id"]] = tile
         for c in range(cols):
