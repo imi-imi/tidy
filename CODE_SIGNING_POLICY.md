@@ -23,4 +23,7 @@ All team members use multi-factor authentication for GitHub and SignPath.
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
-tidy works only with files on your own computer. The only network actions are in the About window: the **View on GitHub** button opens this project's page, and the **github.com/imi-imi** link opens the author's GitHub profile, in your web browser when you click them.
+tidy works only with files on your own computer. Its network actions are:
+
+- **Update check:** when tidy starts, it asks GitHub (api.github.com) once for the version number of the newest release. Nothing about you or your files is sent. If a newer version exists, a small "tidy X is out" link appears at the bottom of the window. If you're offline, nothing happens. To turn it off, add `"check_updates": false` to `settings.json` (in `%APPDATA%\tidy` on Windows).
+- **Links in the About window:** the **View on GitHub** button opens this project's page, and the **github.com/imi-imi** link opens the author's GitHub profile, in your web browser when you click them.
