@@ -785,6 +785,7 @@ class PopupMenu(tk.Toplevel):
         x = max(0, min(x, self.winfo_screenwidth() - w))
         self.geometry(f"{w}x{self.winfo_reqheight()}+{x}+{y}")
         self.deiconify()
+        round_corners(self)  # Windows 11's own soft corners and shadow, on top of the rounded panel
         self.lift()
         self.focus_force()
         self.grab_set()
