@@ -16,7 +16,7 @@ Rename files and folders in bulk, or sort files into folders by name. Built for 
 
 ## Download
 
-**[Download tidy.exe](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)** (Windows, no install needed). All versions are on the [Releases page](https://github.com/imi-imi/tidy/releases). [Code signing policy](CODE_SIGNING_POLICY.md).
+**[Download tidy.exe](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)** (Windows). No install and no Python needed: download it and double-click. All versions are on the [Releases page](https://github.com/imi-imi/tidy/releases). [Code signing policy](CODE_SIGNING_POLICY.md).
 
 Windows may show "Windows protected your PC" the first time, because the exe isn't signed. Click **More info > Run anyway**.
 
@@ -50,23 +50,25 @@ tidy is free to use under the [MIT license](LICENSE).
 - The list clears after each run
 - **Undo Last Action** puts everything back
 
-## Run it
+## For developers
 
-Needs Python 3.8+ (tkinter comes with the standard Windows and Mac installers). No other installs.
+You only need this if you want to run tidy from the source code or build the exe yourself. To just use tidy, download `tidy.exe` above.
+
+**Run from source:** needs Python 3.8+ (tkinter comes with the standard Windows and Mac installers). No other installs.
 
 ```
 python tidy.py
 ```
 
-## Build the Windows .exe
+**Build the exe yourself:**
 
 1. Install Python from [python.org](https://www.python.org/downloads/) and tick **Add python.exe to PATH**.
 2. Double-click `build_exe.bat`.
-3. `tidy.exe` appears in the same folder. It runs on any Windows PC without Python.
+3. `tidy.exe` appears in the same folder.
 
-Windows may show "Windows protected your PC" the first time, because the exe isn't signed. Click **More info > Run anyway**.
+Official releases are built automatically by GitHub whenever `VERSION` changes.
 
-## Project files
+### Project files
 
 | File | What it is |
 |---|---|
