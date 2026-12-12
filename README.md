@@ -10,9 +10,9 @@ No install needed: download it and double-click.
 
 Rename files and folders in bulk, or sort files into folders by name. Built for organizing 3D and game-art assets (meshes, textures, source files), but it works on any files.
 
-| Dark | Light |
-|---|---|
-| ![tidy in dark mode](assets/screenshot_dark.png) | ![tidy in light mode](assets/screenshot_light.png) |
+| Light | Deep Slate | Dark |
+|---|---|---|
+| ![tidy in light mode](assets/screenshot_light.png) | ![tidy in Deep Slate mode](assets/screenshot_slate.png) | ![tidy in dark mode](assets/screenshot_dark.png) |
 
 ## Download
 
