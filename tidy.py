@@ -20,7 +20,7 @@ import webbrowser
 import tkinter.font as tkfont
 from tkinter import ttk, filedialog, messagebox
 
-APP_VERSION = "1.4.2"   # keep in step with the VERSION file
+APP_VERSION = "1.4.3"   # keep in step with the VERSION file
 TAGLINE = "Made for creatives. Handy for everyone."
 REPO_URL = "https://github.com/imi-imi/tidy"
 PROFILE_URL = "https://github.com/imi-imi"
