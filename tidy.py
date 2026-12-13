@@ -47,24 +47,195 @@ def version_tuple(v):
     return tuple(int(n) for n in re.findall(r"\d+", v or "")[:3])
 
 
+def ssl_context():
+    """The Mac app carries its own list of trusted certificates (the system's isn't reachable)."""
+    try:
+        import ssl
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return None
+
+
 def fetch_latest(timeout=5):
-    """Ask GitHub for the newest release: (version, page url), or None if offline or anything goes wrong."""
+    """Ask GitHub for the newest release: (version, page url, files), or None if offline or anything goes wrong.
+    files maps each file name (tidy.exe, tidy.dmg) to (download url, sha256 or None, size)."""
     try:
         import urllib.request
         req = urllib.request.Request(RELEASES_API, headers={"Accept": "application/vnd.github+json",
                                                             "User-Agent": "tidy-update-check"})
-        ctx = None
-        try:  # the Mac app carries its own list of trusted certificates (the system's isn't reachable)
-            import ssl
-            import certifi
-            ctx = ssl.create_default_context(cafile=certifi.where())
-        except Exception:
-            pass
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as r:
             data = json.load(r)
-        return data["tag_name"].lstrip("v"), data.get("html_url") or REPO_URL + "/releases/latest"
+        files = {}
+        for a in data.get("assets") or []:
+            digest = a.get("digest") or ""
+            files[a["name"]] = (a["browser_download_url"],
+                                digest[7:].lower() if digest.startswith("sha256:") else None, a.get("size"))
+        return data["tag_name"].lstrip("v"), data.get("html_url") or REPO_URL + "/releases/latest", files
     except Exception:
         return None
+
+
+# ---- one-click update: download the new version, check it, swap it in for this copy, restart
+UPDATE_PREFIX = REPO_URL + "/releases/download/"
+
+
+def install_target():
+    """What a one-click update replaces: this tidy.exe on Windows, this tidy.app on a Mac.
+    None (so tidy offers a normal download instead) when running from source, from the dmg itself,
+    or from a folder tidy isn't allowed to change (like Program Files)."""
+    if not getattr(sys, "frozen", False):
+        return None
+    exe = os.path.abspath(sys.executable)
+    if os.name == "nt":
+        target = exe
+    elif IS_MAC:
+        i = exe.find(".app/Contents/")
+        if i < 0:
+            return None
+        target = exe[:i + 4]
+        if target.startswith("/Volumes/") or "AppTranslocation" in target:
+            return None  # still inside the dmg, or a Mac "quarantined" copy: it has to be moved to Applications first
+    else:
+        return None
+    return target if folder_writable(os.path.dirname(target)) else None
+
+
+def folder_writable(folder):
+    """Can tidy put files in this folder? (Actually tries, since os.access isn't reliable on Windows.)"""
+    probe = os.path.join(folder, f".tidy-write-test-{os.getpid()}")
+    try:
+        with open(probe, "w"):
+            pass
+        os.remove(probe)
+        return True
+    except OSError:
+        return False
+
+
+def download_update(url, dest, sha256=None, size=None, progress=None, timeout=30):
+    """Download url to dest, then check it's complete and is exactly the file GitHub lists for the release.
+    Raises an error (and removes the partial file) if anything is off."""
+    import hashlib
+    import urllib.request
+    if not url.startswith(UPDATE_PREFIX):
+        raise ValueError("not a tidy release download")
+    h, got = hashlib.sha256(), 0
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "tidy-updater"})
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as r, open(dest, "wb") as f:
+            total = size or int(r.headers.get("Content-Length") or 0)
+            while True:
+                chunk = r.read(256 * 1024)
+                if not chunk:
+                    break
+                f.write(chunk)
+                h.update(chunk)
+                got += len(chunk)
+                if progress and total:
+                    progress(min(1.0, got / total))
+        if size and got != size:
+            raise IOError("the download was cut off")
+        if sha256 and h.hexdigest() != sha256:
+            raise IOError("the download doesn't match the release")
+    except BaseException:
+        try:
+            os.remove(dest)
+        except OSError:
+            pass
+        raise
+    return dest
+
+
+def old_copy_path(target):
+    """Where the previous version is parked during an update (removed on the next launch)."""
+    folder, name = os.path.split(target)
+    return os.path.join(folder, (".tidy-old.app" if target.endswith(".app") else "tidy-old.exe"))
+
+
+def swap_in(target, new):
+    """Put the new version where this copy is. A running program can't be overwritten, but it can be renamed,
+    so this copy steps aside first. If the new one can't be put in place, this copy goes back."""
+    old = old_copy_path(target)
+    remove_path(old)
+    os.replace(target, old)
+    try:
+        os.replace(new, target)
+    except OSError:
+        os.replace(old, target)
+        raise
+
+
+def remove_path(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, ignore_errors=True)
+    elif os.path.lexists(path):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def app_from_dmg(dmg, dest):
+    """Copy tidy.app out of a downloaded dmg to dest (next to the app it replaces)."""
+    import tempfile
+    mount = tempfile.mkdtemp(prefix="tidy-update-")
+    subprocess.run(["hdiutil", "attach", dmg, "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount],
+                   check=True, capture_output=True, timeout=120)
+    try:
+        src = os.path.join(mount, "tidy.app")
+        if not os.path.isdir(src):
+            raise IOError("tidy.app is missing from the download")
+        remove_path(dest)
+        subprocess.run(["ditto", src, dest], check=True, capture_output=True, timeout=300)
+    finally:
+        subprocess.run(["hdiutil", "detach", mount, "-force"], capture_output=True, timeout=60)
+        try:
+            os.rmdir(mount)
+        except OSError:
+            pass
+    subprocess.run(["xattr", "-dr", "com.apple.quarantine", dest], capture_output=True)
+    return dest
+
+
+def install_update(target, url, sha256=None, size=None, progress=None):
+    """Download and put a new version in place of target (tidy.exe or tidy.app). Doesn't restart."""
+    folder = os.path.dirname(target)
+    if target.endswith(".app"):
+        import tempfile
+        dmg = os.path.join(tempfile.gettempdir(), f"tidy-update-{os.getpid()}.dmg")
+        download_update(url, dmg, sha256, size, progress)
+        staged = os.path.join(folder, ".tidy-update.app")
+        try:
+            app_from_dmg(dmg, staged)
+            swap_in(target, staged)
+        finally:
+            remove_path(dmg)
+            remove_path(staged)
+    else:
+        staged = os.path.join(folder, "tidy-update.exe")
+        download_update(url, staged, sha256, size, progress)
+        try:
+            swap_in(target, staged)
+        finally:
+            remove_path(staged)
+
+
+def restart_into(target):
+    """Open the freshly installed tidy (this copy then closes)."""
+    if target.endswith(".app"):
+        subprocess.Popen(["open", "-n", target])
+    else:
+        env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")  # start fresh, not as a child of this copy
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        subprocess.Popen([target], env=env, creationflags=flags, close_fds=True, cwd=os.path.dirname(target))
+
+
+def clean_up_old_copy():
+    """Remove the previous version left beside this one by an update."""
+    target = install_target() if getattr(sys, "frozen", False) else None
+    if target:
+        remove_path(old_copy_path(target))
 
 
 def update_file():
@@ -1293,11 +1464,15 @@ class WorkflowDialog(tk.Toplevel):
 
 class UpdateDialog(tk.Toplevel):
     """'A new tidy is out' prompt in tidy's own rounded style (no system title bar), over a dimmed window.
-    Download opens the right file for this computer: tidy.exe on Windows, tidy.dmg on a Mac."""
+    Update now downloads the right file for this computer (tidy.exe on Windows, tidy.dmg on a Mac), swaps it in
+    and restarts. Where that can't work (running from the dmg, a locked folder) it's a normal Download button."""
 
-    def __init__(self, app, version, page_url):
+    def __init__(self, app, version, page_url, files=None):
         super().__init__(app)
-        self.app, self.version = app, version
+        self.app, self.version, self.page_url = app, version, page_url
+        self.target = install_target()
+        self.asset = (files or {}).get(update_file() or "")
+        one_click = bool(self.target and self.asset)
         self.withdraw()
         # a dark see-through layer over the app, so the prompt clearly sits on top of it
         self.scrim = tk.Toplevel(app)
@@ -1332,19 +1507,30 @@ class UpdateDialog(tk.Toplevel):
         ttk.Label(names, text=f"tidy {version} is out", style="AboutTitle.TLabel").pack(anchor="w")
         ttk.Label(names, text=f"You have {APP_VERSION}", style="CardHint.TLabel").pack(anchor="w")
         what = update_file() or "the new version"
-        ttk.Label(body, text=f"Download {what}, then open it to replace this copy. Your presets and settings stay as they are.",
-                  style="AboutBody.TLabel", wraplength=round(400 * TEXT["factor"]), justify="left").pack(anchor="w", pady=(16, 0))
+        how = ("tidy downloads it, swaps it in for this copy and restarts." if one_click
+               else f"Download {what}, then open it to replace this copy.")
+        self.info = ttk.Label(body, text=how + " Your presets and settings stay as they are.",
+                              style="AboutBody.TLabel", wraplength=round(400 * TEXT["factor"]), justify="left")
+        self.info.pack(anchor="w", pady=(16, 0))
         link = ttk.Label(body, text="See what's new", style="AboutLink.TLabel", cursor="hand2")
         link.pack(anchor="w", pady=(10, 0))
         link.bind("<Button-1>", lambda _e: webbrowser.open(page_url))
         link.bind("<Enter>", lambda _e: link.configure(style="AboutLinkHover.TLabel"))
         link.bind("<Leave>", lambda _e: link.configure(style="AboutLink.TLabel"))
-        btns = ttk.Frame(body, style="CardIn.TFrame")
+        self.btns = btns = ttk.Frame(body, style="CardIn.TFrame")
         btns.pack(fill="x", pady=(22, 0))
         ttk.Button(btns, text="Skip this version", style="Ghost.TButton", command=self.skip).pack(side="left")
-        ttk.Button(btns, text="Download update", style="CardAccent.TButton",
-                   command=lambda: self.download(download_url(version, page_url))).pack(side="right")
+        self.main_btn = ttk.Button(btns, text="Update now" if one_click else "Download update", style="CardAccent.TButton",
+                                   command=self.update_now if one_click else self.download)
+        self.main_btn.pack(side="right")
         ttk.Button(btns, text="Later", style="Card.TButton", command=self.close).pack(side="right", padx=(0, 8))
+        # shown while updating: a rounded progress bar in place of the buttons
+        self.prog = ttk.Frame(body, style="CardIn.TFrame")
+        self.prog_text = ttk.Label(self.prog, text="", style="CardHint.TLabel")
+        self.prog_text.pack(anchor="w")
+        self.bar = tk.Canvas(self.prog, height=12, bg=C["card"], highlightthickness=0, bd=0)
+        self.bar.pack(fill="x", pady=(8, 0))
+        self.busy = False
         self.bind("<Escape>", lambda _e: self.close())
         self._follow = app.bind("<Configure>", lambda _e: self.place_over_app(), add="+")
         self.place_over_app()
@@ -1367,6 +1553,8 @@ class UpdateDialog(tk.Toplevel):
         self.lift()
 
     def close(self):
+        if self.busy:
+            return  # not while the new version is being put in place
         try:
             self.app.unbind("<Configure>", self._follow)
             self.grab_release()
@@ -1375,10 +1563,67 @@ class UpdateDialog(tk.Toplevel):
         self.scrim.destroy()
         self.destroy()
 
-    def download(self, url):
-        webbrowser.open(url)
+    def download(self):
+        webbrowser.open(download_url(self.version, self.page_url))
         self.app.status.config(text=f"Downloading tidy {self.version}. Open it when it's done to update.", style="Muted.TLabel")
         self.close()
+
+    def update_now(self):
+        """Download in the background (the window stays responsive), then swap and restart."""
+        self.busy = True
+        self.btns.pack_forget()
+        self.prog.pack(fill="x", pady=(22, 0))
+        self.place_over_app()  # the window's height changes
+        self.state = {"done": 0.0, "result": None}
+        self.show_progress()
+        url, sha, size = self.asset
+
+        def work():
+            try:
+                install_update(self.target, url, sha, size, progress=lambda f: self.state.update(done=f))
+                self.state["result"] = "ok"
+            except Exception as e:
+                self.state["result"] = e
+        threading.Thread(target=work, daemon=True).start()
+        self.after(150, self.poll_update)
+
+    def show_progress(self):
+        done = self.state["done"]
+        self.prog_text.configure(text=f"Downloading tidy {self.version}…  {round(done * 100)}%")
+        self.update_idletasks()
+        w = max(40, self.bar.winfo_width())
+        self.bar.delete("all")
+        self.bar.create_line(6, 6, w - 6, 6, width=8, capstyle="round", fill=C["border"])
+        if done > 0:
+            self.bar.create_line(6, 6, 6 + max(1, (w - 12) * done), 6, width=8, capstyle="round", fill=C["accent"])
+
+    def poll_update(self):
+        result = self.state["result"]
+        if result is None:
+            self.show_progress()
+            self.after(150, self.poll_update)
+        elif result == "ok":
+            self.state["done"] = 1.0
+            self.show_progress()
+            self.prog_text.configure(text=f"Restarting into tidy {self.version}…")
+            self.after(400, self.restart)
+        else:
+            self.busy = False
+            self.prog.pack_forget()
+            self.btns.pack(fill="x", pady=(22, 0))
+            self.info.configure(text="tidy couldn't update itself this time, so nothing was changed. "
+                                     "Download the new version instead and open it.")
+            self.main_btn.configure(text="Download update", command=self.download)
+            self.place_over_app()
+
+    def restart(self):
+        try:
+            restart_into(self.target)
+        except Exception:
+            self.busy = False
+            self.prog_text.configure(text=f"tidy {self.version} is installed. Close tidy and open it again to use it.")
+            return
+        self.app.destroy()
 
     def skip(self):
         """Don't ask again for this version (the small link at the bottom right still shows)."""
@@ -2263,6 +2508,8 @@ class App(tk.Tk):
         self.undo_btn = ttk.Button(bar, text="↶  Undo Last Action", command=self.undo, state="disabled")
         self.undo_btn.pack(side="right")
         self.update_link = ttk.Label(bar, style="Update.TLabel", cursor="hand2")  # shown only if there's a newer tidy
+        # an update parks the previous version beside this one; tidy removes it once that copy has closed
+        self.after(5000, lambda: threading.Thread(target=clean_up_old_copy, daemon=True).start())
         if self.settings.get("check_updates", True):
             self._update_found = None
             threading.Thread(target=self._check_for_update, daemon=True).start()
@@ -2564,23 +2811,23 @@ class App(tk.Tk):
         elif found:
             self.show_update(*found)
 
-    def show_update(self, version, url):
+    def show_update(self, version, url, files=None):
         link = self.update_link
         link.configure(text=f"⬆  tidy {version} is out. Get it")
-        link.bind("<Button-1>", lambda _e: webbrowser.open(url))
+        link.bind("<Button-1>", lambda _e: self.grab_current() is None and UpdateDialog(self, version, url, files))
         link.bind("<Enter>", lambda _e: link.configure(style="UpdateHover.TLabel"))
         link.bind("<Leave>", lambda _e: link.configure(style="Update.TLabel"))
         link.pack(side="right", padx=(0, 16))
         if self.settings.get("skipped_version") != version:
-            self.after(1500, self.ask_update, version, url, 20)
+            self.after(1500, self.ask_update, version, url, 20, files)
 
-    def ask_update(self, version, url, tries):
+    def ask_update(self, version, url, tries, files=None):
         """Show the update prompt, but not on top of another window (like Choose your Workflow) or menu."""
         if self.grab_current() is not None or "workflow" not in self.settings:
             if tries > 0:
-                self.after(3000, self.ask_update, version, url, tries - 1)
+                self.after(3000, self.ask_update, version, url, tries - 1, files)
             return
-        UpdateDialog(self, version, url)
+        UpdateDialog(self, version, url, files)
 
     def undo(self):
         if not self.undo_log:

@@ -3,6 +3,7 @@
 Run from the repo folder:  python -m unittest discover tests
 No installs needed. GitHub runs these on every pull request.
 """
+import io
 import json
 import os
 import shutil
@@ -495,3 +496,143 @@ class UpdatePromptTests(unittest.TestCase):
             self.assertTrue(url.endswith("/releases/download/v9.9.9/tidy.exe"))
         else:
             self.assertEqual(url, "https://example/page")
+
+
+class FakeResponse(io.BytesIO):
+    headers = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.close()
+
+
+class SelfUpdateTests(unittest.TestCase):
+    """One-click update: download, check, swap in, and fall back when it can't work."""
+
+    def setUp(self):
+        import urllib.request
+        self.real_urlopen = urllib.request.urlopen
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        import urllib.request
+        urllib.request.urlopen = self.real_urlopen
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def serve(self, data):
+        import urllib.request
+        urllib.request.urlopen = lambda *a, **k: FakeResponse(data)
+
+    def test_release_files_are_read(self):
+        self.serve(json.dumps({"tag_name": "v9.9.9", "html_url": "page", "assets": [
+            {"name": "tidy.exe", "browser_download_url": tidy.UPDATE_PREFIX + "v9.9.9/tidy.exe",
+             "digest": "sha256:ABC", "size": 3},
+            {"name": "tidy.dmg", "browser_download_url": tidy.UPDATE_PREFIX + "v9.9.9/tidy.dmg", "size": 5}]}).encode())
+        version, page, files = tidy.fetch_latest()
+        self.assertEqual((version, page), ("9.9.9", "page"))
+        self.assertEqual(files["tidy.exe"], (tidy.UPDATE_PREFIX + "v9.9.9/tidy.exe", "abc", 3))
+        self.assertIsNone(files["tidy.dmg"][1])
+
+    def test_download_is_checked(self):
+        import hashlib
+        data = b"new tidy" * 1000
+        self.serve(data)
+        dest = os.path.join(self.tmp, "new.exe")
+        seen = []
+        tidy.download_update(tidy.UPDATE_PREFIX + "v9/tidy.exe", dest, hashlib.sha256(data).hexdigest(), len(data),
+                             progress=seen.append)
+        with open(dest, "rb") as f:
+            self.assertEqual(f.read(), data)
+        self.assertEqual(seen[-1], 1.0)
+
+    def test_wrong_or_short_download_is_thrown_away(self):
+        self.serve(b"something else")
+        dest = os.path.join(self.tmp, "new.exe")
+        with self.assertRaises(IOError):
+            tidy.download_update(tidy.UPDATE_PREFIX + "v9/tidy.exe", dest, "0" * 64)
+        self.assertFalse(os.path.exists(dest))
+        with self.assertRaises(IOError):
+            tidy.download_update(tidy.UPDATE_PREFIX + "v9/tidy.exe", dest, None, 999)
+        self.assertFalse(os.path.exists(dest))
+
+    def test_only_tidy_releases_are_downloaded(self):
+        with self.assertRaises(ValueError):
+            tidy.download_update("https://example.com/tidy.exe", os.path.join(self.tmp, "x"))
+
+    def test_running_from_source_offers_a_normal_download(self):
+        self.assertIsNone(tidy.install_target())
+
+    def test_swap_puts_the_new_version_in_place(self):
+        target = os.path.join(self.tmp, "tidy.exe")
+        new = os.path.join(self.tmp, "tidy-update.exe")
+        for path, text in ((target, "old"), (new, "new")):
+            with open(path, "w") as f:
+                f.write(text)
+        tidy.swap_in(target, new)
+        with open(target) as f:
+            self.assertEqual(f.read(), "new")
+        self.assertFalse(os.path.exists(new))
+        tidy.remove_path(tidy.old_copy_path(target))
+        self.assertEqual(os.listdir(self.tmp), ["tidy.exe"])
+
+    def test_failed_swap_keeps_this_copy(self):
+        target = os.path.join(self.tmp, "tidy.exe")
+        with open(target, "w") as f:
+            f.write("old")
+        with self.assertRaises(OSError):
+            tidy.swap_in(target, os.path.join(self.tmp, "missing.exe"))
+        with open(target) as f:
+            self.assertEqual(f.read(), "old")
+
+    @unittest.skipUnless(os.name == "nt", "Windows only")
+    def test_running_exe_can_be_swapped_on_windows(self):
+        """A running .exe can't be overwritten, but tidy renames it aside first. Check that with a real running program."""
+        import subprocess
+        import venv
+        venv.create(os.path.join(self.tmp, "env"), with_pip=False)
+        exe = os.path.join(self.tmp, "env", "Scripts", "python.exe")
+        proc = subprocess.Popen([exe, "-c", "import time; time.sleep(60)"])
+        try:
+            new = os.path.join(self.tmp, "env", "Scripts", "tidy-update.exe")
+            shutil.copy2(exe, new)
+            with self.assertRaises(OSError):  # what a plain overwrite would hit
+                shutil.copyfile(new, exe)
+            tidy.swap_in(exe, new)  # still running, and swapped anyway
+            self.assertIsNone(proc.poll())
+            self.assertTrue(os.path.exists(exe) and not os.path.exists(new))
+            out = subprocess.run([exe, "-c", "print('ok')"], capture_output=True, text=True, timeout=60)
+            self.assertEqual(out.stdout.strip(), "ok")  # the swapped-in copy opens
+        finally:
+            proc.kill()
+            proc.wait()
+
+    @unittest.skipUnless(sys.platform == "darwin", "Mac only")
+    def test_app_comes_out_of_a_dmg_and_swaps_in_on_mac(self):
+        import subprocess
+        def fake_app(folder, text):
+            macos = os.path.join(folder, "tidy.app", "Contents", "MacOS")
+            os.makedirs(macos)
+            shutil.copy2("/bin/sleep", os.path.join(macos, "tidy"))
+            with open(os.path.join(folder, "tidy.app", "Contents", "version.txt"), "w") as f:
+                f.write(text)
+            return os.path.join(folder, "tidy.app")
+        installed = fake_app(os.path.join(self.tmp, "Applications"), "old")
+        stage = os.path.join(self.tmp, "stage")
+        fake_app(stage, "new")
+        dmg = os.path.join(self.tmp, "tidy.dmg")
+        subprocess.run(["hdiutil", "create", "-volname", "tidy", "-srcfolder", stage, "-format", "UDZO", dmg],
+                       check=True, capture_output=True)
+        proc = subprocess.Popen([os.path.join(installed, "Contents", "MacOS", "tidy"), "60"])
+        try:
+            staged = os.path.join(self.tmp, "Applications", ".tidy-update.app")
+            tidy.app_from_dmg(dmg, staged)
+            tidy.swap_in(installed, staged)
+            self.assertIsNone(proc.poll())
+            with open(os.path.join(installed, "Contents", "version.txt")) as f:
+                self.assertEqual(f.read(), "new")
+            self.assertTrue(os.path.isdir(tidy.old_copy_path(installed)))
+        finally:
+            proc.kill()
+            proc.wait()
