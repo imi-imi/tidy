@@ -67,6 +67,12 @@ def fetch_latest(timeout=5):
         return None
 
 
+def download_url(version, page_url):
+    """The direct download for this computer (tidy.exe on Windows, tidy.dmg on a Mac), or the release page."""
+    name = "tidy.dmg" if IS_MAC else "tidy.exe" if os.name == "nt" else None
+    return f"{REPO_URL}/releases/download/v{version}/{name}" if name else page_url
+
+
 def newer_release(latest, current=APP_VERSION):
     """latest (from fetch_latest) if it's newer than this copy of tidy, else None."""
     if latest and version_tuple(latest[0]) > version_tuple(current):
@@ -1276,6 +1282,57 @@ class WorkflowDialog(tk.Toplevel):
         self.app.set_workflow(DEFAULT_WORKFLOW)
 
 
+class UpdateDialog(tk.Toplevel):
+    """'A new tidy is out' prompt, styled like About. Download opens the right file for this computer."""
+
+    def __init__(self, app, version, page_url):
+        super().__init__(app)
+        self.app, self.version = app, version
+        self.title("Update tidy")
+        self.configure(bg=C["card"])
+        self.resizable(False, False)
+        self.transient(app)
+        body = ttk.Frame(self, style="CardIn.TFrame", padding=(28, 24))
+        body.pack(fill="both", expand=True)
+        top = ttk.Frame(body, style="CardIn.TFrame")
+        top.pack(fill="x")
+        ttk.Label(top, image=app.logo_imgs["64"], style="Card.TLabel").pack(side="left")
+        names = ttk.Frame(top, style="CardIn.TFrame")
+        names.pack(side="left", padx=14)
+        ttk.Label(names, text=f"tidy {version} is out", style="AboutTitle.TLabel").pack(anchor="w")
+        ttk.Label(names, text=f"You have {APP_VERSION}", style="CardHint.TLabel").pack(anchor="w")
+        what = "tidy.dmg" if IS_MAC else "tidy.exe" if os.name == "nt" else "the new version"
+        ttk.Label(body, text=f"Download {what}, then open it to replace this copy. Your presets and settings stay as they are.",
+                  style="AboutBody.TLabel", wraplength=round(400 * TEXT["factor"]), justify="left").pack(anchor="w", pady=(16, 0))
+        link = ttk.Label(body, text="See what's new", style="AboutLink.TLabel", cursor="hand2")
+        link.pack(anchor="w", pady=(10, 0))
+        link.bind("<Button-1>", lambda _e: webbrowser.open(page_url))
+        link.bind("<Enter>", lambda _e: link.configure(style="AboutLinkHover.TLabel"))
+        link.bind("<Leave>", lambda _e: link.configure(style="AboutLink.TLabel"))
+        btns = ttk.Frame(body, style="CardIn.TFrame")
+        btns.pack(fill="x", pady=(22, 0))
+        ttk.Button(btns, text="Skip this version", style="Ghost.TButton", command=self.skip).pack(side="left")
+        ttk.Button(btns, text="Download update", style="CardAccent.TButton",
+                   command=lambda: self.download(download_url(version, page_url))).pack(side="right")
+        ttk.Button(btns, text="Later", style="Card.TButton", command=self.destroy).pack(side="right", padx=(0, 8))
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.update_idletasks()
+        x = app.winfo_rootx() + (app.winfo_width() - self.winfo_width()) // 2
+        y = app.winfo_rooty() + (app.winfo_height() - self.winfo_height()) // 3
+        self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        self.grab_set()
+
+    def download(self, url):
+        webbrowser.open(url)
+        self.app.status.config(text=f"Downloading tidy {self.version}. Open it when it's done to update.", style="Muted.TLabel")
+        self.destroy()
+
+    def skip(self):
+        """Don't ask again for this version (the small link at the bottom right still shows)."""
+        update_settings(self.app.settings, lambda s: s.update(skipped_version=self.version))
+        self.destroy()
+
+
 class AboutDialog(tk.Toplevel):
     """Small themed 'About tidy' window."""
 
@@ -2461,6 +2518,16 @@ class App(tk.Tk):
         link.bind("<Enter>", lambda _e: link.configure(style="UpdateHover.TLabel"))
         link.bind("<Leave>", lambda _e: link.configure(style="Update.TLabel"))
         link.pack(side="right", padx=(0, 16))
+        if self.settings.get("skipped_version") != version:
+            self.after(1500, self.ask_update, version, url, 20)
+
+    def ask_update(self, version, url, tries):
+        """Show the update prompt, but not on top of another window (like Choose your Workflow) or menu."""
+        if self.grab_current() is not None or "workflow" not in self.settings:
+            if tries > 0:
+                self.after(3000, self.ask_update, version, url, tries - 1)
+            return
+        UpdateDialog(self, version, url)
 
     def undo(self):
         if not self.undo_log:

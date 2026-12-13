@@ -109,7 +109,7 @@ Each Workflow (except General) comes with one built-in starter, based on the mos
 - **Missing files:** files that were moved, renamed or deleted outside tidy show in red and are skipped.
 - The list clears after each run.
 - **Theme:** the icon button at the top right picks System, Light, Deep Slate or Dark. System follows your computer's setting. Your choice is remembered.
-- **Update notice:** on launch tidy quietly checks GitHub for a newer version. If there is one, a small "tidy X is out" link shows at the bottom. Nothing shows if you're up to date or offline.
+- **Updates:** on launch tidy quietly checks GitHub for a newer version. If there is one, a window asks if you want it: **Download update** gets tidy.exe (Windows) or tidy.dmg (Mac), **Later** asks again next time, and **Skip this version** stops asking until the next one. A small "tidy X is out" link also stays at the bottom. Nothing shows if you're up to date or offline.
 - **About** (top right) shows who made tidy and the version number.
 
 ## For developers

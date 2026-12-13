@@ -484,3 +484,14 @@ class TextSizeTests(unittest.TestCase):
 
     def test_default_is_a_known_size(self):
         self.assertIn(tidy.DEFAULT_TEXT_SIZE, [k for k, _l, _f in tidy.TEXT_SIZES])
+
+
+class UpdatePromptTests(unittest.TestCase):
+    def test_download_is_the_file_for_this_computer(self):
+        url = tidy.download_url("9.9.9", "https://example/page")
+        if tidy.IS_MAC:
+            self.assertTrue(url.endswith("/releases/download/v9.9.9/tidy.dmg"))
+        elif os.name == "nt":
+            self.assertTrue(url.endswith("/releases/download/v9.9.9/tidy.exe"))
+        else:
+            self.assertEqual(url, "https://example/page")
