@@ -19,6 +19,7 @@ import tkinter.font as tkfont
 from tkinter import ttk, filedialog, messagebox
 
 APP_VERSION = "1.3.3"   # keep in step with the VERSION file
+TAGLINE = "Made for Creatives"
 REPO_URL = "https://github.com/imi-imi/tidy"
 PROFILE_URL = "https://github.com/imi-imi"
 RELEASES_API = "https://api.github.com/repos/imi-imi/tidy/releases/latest"
@@ -687,6 +688,8 @@ def set_theme(root, mode):
     s.configure("Done.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, 9, "bold"))
     s.configure("Title.TLabel", background=C["bg"], foreground=C["text"], font=(F, 18, "bold"))
     s.configure("Sub.TLabel", background=C["bg"], foreground=C["muted"], font=(F, 10))
+    s.configure("Tagline.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, 9, "bold"))
+    s.configure("AboutTagline.TLabel", background=C["card"], foreground=C["accent2"], font=(F, 10, "bold"))
     s.configure("Pill.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, 9, "bold"), padding=(12, 5))
     s.configure("Summary.TLabel", background=C["bg"], foreground=C["muted"], font=(F, 10))
     s.configure("Warn.TLabel", background=C["bg"], foreground=C["red"], font=(F, 10))
@@ -1182,6 +1185,7 @@ class AboutDialog(tk.Toplevel):
         names = ttk.Frame(top, style="CardIn.TFrame")
         names.pack(side="left", padx=14)
         ttk.Label(names, text="tidy", style="AboutTitle.TLabel").pack(anchor="w")
+        ttk.Label(names, text=TAGLINE, style="AboutTagline.TLabel").pack(anchor="w")
         ttk.Label(names, text=f"Version {APP_VERSION}", style="CardHint.TLabel").pack(anchor="w")
 
         for para in ABOUT_TEXT:
@@ -1828,9 +1832,10 @@ class App(tk.Tk):
         head = ttk.Frame(self, padding=(22, 16, 22, 6))
         head.pack(fill="x")
         ttk.Label(head, image=self.logo_imgs["40"]).pack(side="left", padx=(0, 10))
-        ttk.Label(head, text="tidy", style="Title.TLabel").pack(side="left")
-        ttk.Label(head, text="Rename files and folders, or sort files into folders",
-                  style="Sub.TLabel").pack(side="left", padx=14, pady=(6, 0))
+        name = ttk.Frame(head)
+        name.pack(side="left")
+        ttk.Label(name, text="tidy", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(name, text=TAGLINE, style="Tagline.TLabel").pack(anchor="w")
 
         # Workflow switch at the far right: change it any time
         self.workflow_btn = ttk.Button(head, style="Accent.TButton", takefocus=False, command=self.show_workflows)
