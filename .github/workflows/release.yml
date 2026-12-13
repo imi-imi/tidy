@@ -13,7 +13,21 @@ permissions:
   contents: write
 
 jobs:
+  # the automatic checks must pass before a new tidy.exe is built and published
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run the tests
+        run: python -m unittest discover tests -v
+
   build:
+    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

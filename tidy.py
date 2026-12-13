@@ -281,6 +281,26 @@ def unique_path(path):
     return f"{stem} ({i}){ext}"
 
 
+def rename_case_only(src, dst):
+    """Rename when only upper/lower case changes (Barrel -> barrel). Windows needs a hop through a
+    temporary name for that; if the second step fails, the item gets its old name back."""
+    tmp = unique_path(src + ".tmp_rename")
+    os.rename(src, tmp)
+    try:
+        os.rename(tmp, dst)
+    except OSError:
+        os.rename(tmp, src)
+        raise
+
+
+def move_back(dst, src):
+    """Undo one move/rename: put dst back at src. Never moves it INTO a folder that now has the old name,
+    and never replaces something that now has the old name."""
+    if os.path.lexists(src):
+        raise FileExistsError(f"something called {os.path.basename(src)} is there now")
+    shutil.move(dst, src)
+
+
 def find_clashes(plan, copying=False):
     """Work out where each (src, dst) will really end up, the same way App.execute does.
     A name that is already taken (on disk, or by an earlier item in the plan) gets " (1)" added.
@@ -939,15 +959,13 @@ class RuleBox:
         if d.result.lower() in (n.lower() for n in preset_names(app.settings)):
             if not messagebox.askyesno("Replace preset", f'A preset called "{d.result}" already exists. Replace it?'):
                 return
-        save_preset(app.settings, d.result, rules, app.workflow)
-        save_settings(app.settings)
+        update_settings(app.settings, lambda s: save_preset(s, d.result, rules, app.workflow))
         app.status.config(text=f'Saved preset "{d.result}"', style="Muted.TLabel")
 
     def delete_preset(self, name):
         app = self.preset_btn.winfo_toplevel()
         if messagebox.askyesno("Delete preset", f'Delete the preset "{name}"?'):
-            delete_preset(app.settings, name)
-            save_settings(app.settings)
+            update_settings(app.settings, lambda s: delete_preset(s, name))
             app.status.config(text=f'Deleted preset "{name}"', style="Muted.TLabel")
 
 
@@ -1701,12 +1719,33 @@ def settings_path():
     return os.path.join(base, "tidy", "settings.json")
 
 
-def load_settings():
+def _read_settings(path):
+    """The settings saved in path, or None if the file is missing, damaged or not tidy's."""
     try:
-        with open(settings_path(), encoding="utf-8") as f:
-            return json.load(f)
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
     except Exception:
-        return {}
+        return None
+    if not isinstance(data, dict):
+        return None
+    # drop presets that can't be used (e.g. a hand-edited file) instead of crashing on them
+    data["presets"] = [p for p in data.get("presets", []) if isinstance(p, dict) and isinstance(p.get("name"), str)]
+    return data
+
+
+def load_settings():
+    """Your saved settings. If the file is damaged (say the PC lost power while tidy was saving),
+    the backup from the save before is used, and the damaged file is kept as settings.damaged.json."""
+    path = settings_path()
+    data = _read_settings(path)
+    if data is not None:
+        return data
+    if os.path.exists(path):
+        try:
+            os.replace(path, os.path.join(os.path.dirname(path), "settings.damaged.json"))
+        except OSError:
+            pass
+    return _read_settings(path + ".bak") or {}
 
 
 def preset_names(settings):
@@ -1740,12 +1779,31 @@ def delete_preset(settings, name):
 
 
 def save_settings(data):
+    """Save in one safe step: write a new file, then swap it in, so a crash never leaves half a file.
+    The previous file is kept as settings.json.bak."""
+    path = settings_path()
     try:
-        os.makedirs(os.path.dirname(settings_path()), exist_ok=True)
-        with open(settings_path(), "w", encoding="utf-8") as f:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        if _read_settings(path) is not None:
+            shutil.copy2(path, path + ".bak")
+        os.replace(tmp, path)
     except Exception:
         pass  # not being able to save a setting should never stop the app
+
+
+def update_settings(settings, change):
+    """Change the saved settings without losing what another open tidy window saved meanwhile:
+    read the file again, make the change, save it, and bring `settings` (this window's copy) up to date."""
+    fresh = load_settings()
+    change(fresh)
+    save_settings(fresh)
+    settings.clear()
+    settings.update(fresh)
 
 
 # ---------------------------------------------------------------- main window
@@ -1759,6 +1817,8 @@ class App(tk.Tk):
         self.settings = load_settings()
         setup_theme(self)
         self.view = self.settings.get("view", "system")
+        if self.view not in ("system", "light", "grey", "dark"):  # e.g. a theme from a newer tidy
+            self.view = "system"
         self.mode = self.resolved_mode()
         set_theme(self, self.mode)
         self.iconphoto(True, *[self.logo_imgs[k] for k in ("256", "64", "32", "16")])
@@ -1836,17 +1896,16 @@ class App(tk.Tk):
 
     def remember_setup(self, preset_name):
         """Remember which preset was just loaded (or None) and what the Rename Files boxes hold."""
-        self.settings["last_preset"] = preset_name
-        self.settings["last_rules"] = self.files_tab.rules.get()
-        save_settings(self.settings)
+        rules = self.files_tab.rules.get()
+        update_settings(self.settings, lambda s: s.update(last_preset=preset_name, last_rules=rules))
 
     def on_close(self):
         # keep any edits made after loading a preset; if the boxes changed, it's no longer that preset
         rules = self.files_tab.rules.get()
+        changes = {"last_rules": rules}
         if rules != self.settings.get("last_rules"):
-            self.settings["last_preset"] = None
-        self.settings["last_rules"] = rules
-        save_settings(self.settings)
+            changes["last_preset"] = None
+        update_settings(self.settings, lambda s: s.update(changes))
         self.destroy()
 
     # ---- workflows
@@ -1869,8 +1928,7 @@ class App(tk.Tk):
     def set_workflow(self, wid):
         wf = get_workflow(wid)
         self.workflow = wf["id"]
-        self.settings["workflow"] = wf["id"]
-        save_settings(self.settings)
+        update_settings(self.settings, lambda s: s.update(workflow=wf["id"]))
         self.mark_workflow()
         self.create_tab.apply_workflow(wf)
         # the Workflow's starter preset goes into the Rename Files boxes (General has none, so they're emptied)
@@ -1880,8 +1938,8 @@ class App(tk.Tk):
         self.status.config(text=f"Workflow: {wf['name']}.  {loaded}", style="Muted.TLabel")
 
     def toggle_all_presets(self):
-        self.settings["show_all_presets"] = not self.settings.get("show_all_presets", False)
-        save_settings(self.settings)
+        show = not self.settings.get("show_all_presets", False)
+        update_settings(self.settings, lambda s: s.update(show_all_presets=show))
 
     def on_drop(self, paths):
         """Files or folders were dropped on the window: add them to the tab that's showing."""
@@ -1928,8 +1986,7 @@ class App(tk.Tk):
 
     def set_view(self, view):
         self.view = view
-        self.settings["view"] = view
-        save_settings(self.settings)
+        update_settings(self.settings, lambda s: s.update(view=view))
         self.mark_view()
         self.apply_mode(self.resolved_mode())
 
@@ -1961,9 +2018,7 @@ class App(tk.Tk):
                 if src.lower() == dst.lower():
                     if copying or src == dst:
                         continue
-                    tmp = unique_path(src + ".tmp_rename")  # case-only rename needs a hop
-                    os.rename(src, tmp)
-                    os.rename(tmp, dst)
+                    rename_case_only(src, dst)
                 else:
                     dst = unique_path(dst)
                     if copying:
@@ -2009,28 +2064,28 @@ class App(tk.Tk):
     def undo(self):
         if not self.undo_log:
             return
-        problems = 0
+        problems, restored = 0, []
         for src, dst, was_copy in reversed(self.undo_log):
             try:
                 if was_copy:
                     (shutil.rmtree if os.path.isdir(dst) else os.remove)(dst)
                 elif src.lower() == dst.lower():
-                    tmp = unique_path(dst + ".tmp_rename")
-                    os.rename(dst, tmp)
-                    os.rename(tmp, src)
+                    rename_case_only(dst, src)
                 else:
-                    shutil.move(dst, src)
+                    move_back(dst, src)
+                if not was_copy:
+                    restored.append((dst, src))
                 folder = os.path.dirname(dst)
                 if folder != os.path.dirname(src) and os.path.isdir(folder) and not os.listdir(folder):
                     os.rmdir(folder)
             except Exception:
                 problems += 1
-        back = [(d, s) for s, d, c in reversed(self.undo_log) if not c]
         for t in self.tabs:
-            t.remap(back)
+            t.remap(restored)  # only what really went back
         self.undo_log = []
         self.undo_btn.config(state="disabled")
-        msg = "Last action was undone." + (f" {problems} items couldn't be restored." if problems else "")
+        msg = "Last action was undone." + (f" {problems} items couldn't be restored (their old name is taken now, "
+                                              "or they're open in another app)." if problems else "")
         self.status.config(text="↶  " + msg, style="Muted.TLabel")
         messagebox.showinfo("Undone", msg)
 
