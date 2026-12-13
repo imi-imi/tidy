@@ -470,3 +470,17 @@ class FolderBarTests(unittest.TestCase):
 
     def test_default_layout_is_known(self):
         self.assertIn(tidy.DEFAULT_LAYOUT, tidy.LAYOUTS)
+
+
+class TextSizeTests(unittest.TestCase):
+    def tearDown(self):
+        tidy.TEXT["factor"] = 1.0
+
+    def test_sizes_scale_and_unknown_is_default(self):
+        self.assertEqual(tidy.text_factor("default"), 1.0)
+        self.assertEqual(tidy.text_factor("something-new"), 1.0)
+        tidy.TEXT["factor"] = tidy.text_factor("larger")
+        self.assertEqual(tidy.fs(10), 13)
+
+    def test_default_is_a_known_size(self):
+        self.assertIn(tidy.DEFAULT_TEXT_SIZE, [k for k, _l, _f in tidy.TEXT_SIZES])
