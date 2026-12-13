@@ -21,7 +21,7 @@ import tkinter.font as tkfont
 from tkinter import ttk, filedialog, messagebox
 
 APP_VERSION = "1.4.0"   # keep in step with the VERSION file
-TAGLINE = "Made for Creatives"
+TAGLINE = "Made for creatives. Handy for everyone."
 REPO_URL = "https://github.com/imi-imi/tidy"
 PROFILE_URL = "https://github.com/imi-imi"
 RELEASES_API = "https://api.github.com/repos/imi-imi/tidy/releases/latest"
