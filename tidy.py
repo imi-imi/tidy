@@ -1963,7 +1963,7 @@ class HomePage(ttk.Frame):
         if any(os.path.isdir(p) for p in paths):
             items.append(("Rename these folders", lambda: app.open_with(1, paths), None))
         items.append(("Sort the files into folders", lambda: app.open_with(2, paths), None))
-        PopupMenu(self.drop_btn, items, width=260)
+        self.menu = PopupMenu(self.drop_btn, items, width=260)
 
 
 # ---------------------------------------------------------------- settings

@@ -217,6 +217,11 @@ class DragDropTests(unittest.TestCase):
             for n in ("Barrel.fbx", "Crate.fbx", os.path.join("tex", "T_Barrel.png")):
                 os.makedirs(os.path.dirname(os.path.join(d, n)), exist_ok=True)
                 open(os.path.join(d, n), "w").close()
+            # tidy opens on Home, where a drop asks which tool to use instead of loading anything
+            self.drop(app, [os.path.join(d, "Barrel.fbx"), os.path.join(d, "tex")])
+            self.assertEqual(app.files_tab.items, [])
+            app.home.menu.close()
+            app.show_tab(0)
             self.drop(app, [os.path.join(d, "Barrel.fbx"), os.path.join(d, "tex")])
             got = sorted(os.path.basename(p) for p in app.files_tab.items)
             self.assertEqual(got, ["Barrel.fbx", "T_Barrel.png"])
