@@ -11,6 +11,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import threading
 import time
 import tkinter as tk
@@ -361,6 +363,34 @@ def remap_path(p, pairs):
     return p
 
 
+LAYOUTS = ("columns", "stacked")  # Columns: rules on the left, list on the right. Stacked: the long layout.
+DEFAULT_LAYOUT = "columns"
+
+
+def folder_summary(paths):
+    """Where these items live, for the folder bar: (text to show, folder to open) or (None, None) if empty."""
+    dirs = sorted({os.path.dirname(p) for p in paths})
+    if not dirs:
+        return None, None
+    if len(dirs) == 1:
+        return dirs[0], dirs[0]
+    try:
+        common = os.path.commonpath(dirs)
+    except ValueError:  # different drives, like C: and D:
+        common = ""
+    if common:
+        return f"{len(dirs)} folders inside  {common}", common
+    return f"{len(dirs)} folders on different drives", None
+
+
+def open_folder(path):
+    """Show a folder in File Explorer (or Finder / the file manager)."""
+    if os.name == "nt":
+        os.startfile(path)
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", path])
+
+
 FILE_TYPES = [
     ("All files", "*"),
     ("Images", "*.png *.jpg *.jpeg *.tga *.tif *.tiff *.exr *.hdr *.bmp *.gif *.psd *.webp *.dds "
@@ -641,6 +671,9 @@ def setup_theme(root):
         ("Entry.padding", {"sticky": "nsew", "children": [("Entry.textarea", {"sticky": "nsew"})]})]})])
 
     el("Round.pill", "pill", border=11)
+    # the folder bar under a list: a rounded field-colored strip (same piece as buttons on a card)
+    s.layout("FolderBar.TLabel", [("Round.btn_cd", {"sticky": "nsew", "children": [
+        ("Label.padding", {"sticky": "nsew", "children": [("Label.label", {"sticky": "nsew"})]})]})])
     s.layout("Pill.TLabel", [("Round.pill", {"sticky": "nsew", "children": [
         ("Label.padding", {"sticky": "nsew", "children": [("Label.label", {"sticky": "nsew"})]})]})])
 
@@ -688,6 +721,8 @@ def set_theme(root, mode):
     s.configure("Done.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, 9, "bold"))
     s.configure("Title.TLabel", background=C["bg"], foreground=C["text"], font=(F, 18, "bold"))
     s.configure("Sub.TLabel", background=C["bg"], foreground=C["muted"], font=(F, 10))
+    s.configure("Section.TLabel", background=C["bg"], foreground=C["text"], font=(F, 13, "bold"))
+    s.configure("FolderBar.TLabel", background=C["card"], foreground=C["text"], font=(F, 10, "bold"), padding=(12, 6))
     s.configure("Tagline.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, 9, "bold"))
     s.configure("AboutTagline.TLabel", background=C["card"], foreground=C["accent2"], font=(F, 10, "bold"))
     s.configure("Pill.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, 9, "bold"), padding=(12, 5))
@@ -895,29 +930,75 @@ class RuleBox:
 
     def __init__(self, parent, title, on_change, hint=None, show_types=False, remember=False):
         body = card(parent, title, hint)
+        self.body = body
+        self.outer = body.master  # the whole card, so the tab can move it between layouts
+        self.head_hint = body.master.winfo_children()[0].winfo_children()[-1] if hint else None
         self.remember = remember  # Rename Files remembers the last preset and boxes between runs
         # "Prefix by file type" only makes sense for files, so only the Rename Files tab shows it
         keys = RULE_KEYS if show_types else tuple(k for k in RULE_KEYS if k != "types")
         self.vars = {k: tk.StringVar() for k in keys}
-        rows = [(("Add prefix", "pre"), ("Add suffix", "suf")),
-                (("Find", "find"), ("Replace with", "repl"))]
-        for r, pair in enumerate(rows):
-            for c, (label, key) in enumerate(pair):
-                ttk.Label(body, text=label, style="Card.TLabel").grid(row=r, column=c * 2, sticky="w",
-                                                                    padx=(0 if c == 0 else 18, 8), pady=4)
-                ttk.Entry(body, textvariable=self.vars[key], width=26).grid(row=r, column=c * 2 + 1, sticky="we", pady=4)
+        self.fields = []  # (label, entry) for prefix, suffix, find, replace
+        for label, key in (("Add prefix", "pre"), ("Add suffix", "suf"), ("Find", "find"), ("Replace with", "repl")):
+            self.fields.append((ttk.Label(body, text=label, style="Card.TLabel"),
+                                ttk.Entry(body, textvariable=self.vars[key], width=26)))
+        self.types = None
         if show_types:
-            ttk.Label(body, text="Prefix by type", style="Card.TLabel").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=4)
-            ttk.Entry(body, textvariable=self.vars["types"]).grid(row=2, column=1, columnspan=3, sticky="we", pady=4)
-            ttk.Label(body, text="Example:  SM_ .fbx .obj, T_ .png .tga   Files that already start with the prefix are skipped.",
-                      style="CardHint.TLabel").grid(row=3, column=1, columnspan=3, sticky="w")
-        body.columnconfigure(1, weight=1)
-        body.columnconfigure(3, weight=1)
-        ttk.Button(body, text="Clear", width=6, style="Ghost.TButton", command=self.clear).grid(row=0, column=4, padx=(12, 0))
+            self.types = (ttk.Label(body, text="Prefix by type", style="Card.TLabel"),
+                          ttk.Entry(body, textvariable=self.vars["types"]),
+                          ttk.Label(body, text="Example:  SM_ .fbx .obj, T_ .png .tga   Files that already start with the prefix are skipped.",
+                                    style="CardHint.TLabel"))
+        # in the Columns layout the card is narrow, so the header hint moves under the boxes and wraps
+        self.side_hint = ttk.Label(body, text=hint or "", style="CardHint.TLabel", wraplength=300, justify="left")
+        self.clear_btn = ttk.Button(body, text="Clear", width=6, style="Ghost.TButton", command=self.clear)
         self.preset_btn = ttk.Button(body, text="Presets ▾", style="Ghost.TButton", command=self.show_presets)
-        self.preset_btn.grid(row=1, column=4, padx=(12, 0))
+        self.layout(False)
         for v in self.vars.values():
             v.trace_add("write", lambda *_: on_change())
+
+    def layout(self, columns):
+        """Columns: one box per row, for the narrow card on the left. Stacked: two boxes per row (the long layout)."""
+        body = self.body
+        for w in body.grid_slaves():
+            w.grid_forget()
+        if columns:
+            self.preset_btn.grid(row=0, column=0, sticky="w", pady=(0, 6))
+            self.clear_btn.grid(row=0, column=1, sticky="e", pady=(0, 6))
+            for r, (label, entry) in enumerate(self.fields, start=1):
+                label.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
+                entry.configure(width=12)
+                entry.grid(row=r, column=1, sticky="we", pady=4)
+            r = len(self.fields) + 1
+            if self.types:
+                label, entry, example = self.types
+                label.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
+                entry.grid(row=r, column=1, sticky="we", pady=4)
+                example.configure(text="Example:  SM_ .fbx .obj, T_ .png .tga\nFiles that already start with the prefix are skipped.",
+                                  justify="left")
+                example.grid(row=r + 1, column=0, columnspan=2, sticky="w", pady=(2, 0))
+                r += 2
+            if self.head_hint:
+                self.head_hint.pack_forget()
+                self.side_hint.grid(row=r, column=0, columnspan=2, sticky="w", pady=(8, 0))
+            weights = {1: 1}
+        else:
+            for i, (label, entry) in enumerate(self.fields):
+                r, c = divmod(i, 2)
+                label.grid(row=r, column=c * 2, sticky="w", padx=(0 if c == 0 else 18, 8), pady=4)
+                entry.configure(width=26)
+                entry.grid(row=r, column=c * 2 + 1, sticky="we", pady=4)
+            if self.types:
+                label, entry, example = self.types
+                label.grid(row=2, column=0, sticky="w", padx=(0, 8), pady=4)
+                entry.grid(row=2, column=1, columnspan=3, sticky="we", pady=4)
+                example.configure(text="Example:  SM_ .fbx .obj, T_ .png .tga   Files that already start with the prefix are skipped.")
+                example.grid(row=3, column=1, columnspan=3, sticky="w")
+            if self.head_hint:
+                self.head_hint.pack(side="left", padx=10)
+            self.clear_btn.grid(row=0, column=4, padx=(12, 0))
+            self.preset_btn.grid(row=1, column=4, padx=(12, 0))
+            weights = {1: 1, 3: 1}
+        for c in range(5):
+            body.columnconfigure(c, weight=weights.get(c, 0))
 
     def get(self):
         return {k: v.get() for k, v in self.vars.items()}
@@ -1283,7 +1364,7 @@ class FilePicker:
 
     def __init__(self, parent, on_load):
         self.on_load = on_load
-        row = ttk.Frame(parent)
+        row = self.row = ttk.Frame(parent)
         row.pack(fill="x", pady=(0, 10))
         ttk.Button(row, text="＋  Select Files", style="Accent.TButton", command=self.pick_files).pack(side="left")
         ttk.Button(row, text="Select Folder", command=self.pick_folder).pack(side="left", padx=(8, 0))
@@ -1332,8 +1413,94 @@ class Tab(ttk.Frame):
         self.go_btn = ttk.Button(bottom, text=self.go_text, style="Accent.TButton", command=self.go)
         self.go_btn.pack(side="right")
         self.missing_btn = ttk.Button(bottom, text="Remove missing", command=self.remove_missing)
+        # holders for the Columns layout. Made before the cards so the cards draw on top of them.
+        self.cols = ttk.Frame(self)
+        self.side = ttk.Frame(self, width=360)
+        self.side.pack_propagate(False)
+        self.top = []  # rows that always go full width at the top (like Select Files)
         self.build()
+        self.columns = None
+        self.arrange(app.layout_mode)
         self.refresh()
+
+    # ---- layout: Columns (rules left, list right) or Stacked (everything top to bottom)
+    def arrange(self, layout):
+        columns = layout == "columns"
+        if columns == self.columns:
+            return
+        self.columns = columns
+        for w in (self.rules.outer, self.main, self.side, self.cols):
+            w.pack_forget()
+        for w in self.top:
+            w.pack_forget()
+        for w in self.top:
+            w.pack(in_=self, fill="x", pady=(0, 10))
+        self.rules.layout(columns)
+        if columns:
+            self.cols.pack(fill="both", expand=True)
+            self.side.pack(in_=self.cols, side="left", fill="y", padx=(0, 10))
+            self.rules.outer.pack(in_=self.side, fill="x")
+            self.main.pack(in_=self.cols, side="left", fill="both", expand=True, pady=(0, 10))
+            self.side.lift()
+            self.rules.outer.lift()
+            self.main.lift()
+        else:
+            self.rules.outer.pack(in_=self, fill="x", pady=(0, 10))
+            self.main.pack(in_=self, fill="both", expand=True, pady=(0, 10))
+        if self.head_hint:  # the long hint doesn't fit next to the title in the narrower list
+            self.head_hint.config(text=self.short_hint if columns else self.long_hint)
+
+    def preview_card(self, hint, columns, headings, widths, folder_bar=True):
+        """The Preview card with its list and, under it, the folder bar."""
+        body = card(self, "Preview", hint, fill="both", expand=True)
+        self.main = body.master
+        self.head_hint = self.main.winfo_children()[0].winfo_children()[-1]
+        self.long_hint = hint
+        self.short_hint = hint.split(".  Select")[0] + "."
+        self.col_widths = dict(zip(("#0",) + columns, widths))
+        frame, self.tree = make_tree(body, columns, headings, widths)
+        self.tree.bind("<Configure>", lambda _e: self.fit_columns())
+        if not folder_bar:
+            frame.pack(fill="both", expand=True)
+            return
+        bar = ttk.Frame(body, style="CardIn.TFrame")
+        bar.pack(side="bottom", fill="x", pady=(10, 0))
+        frame.pack(fill="both", expand=True)
+        self.folder_word = ttk.Label(bar, text="Location", style="CardHint.TLabel")
+        self.folder_word.pack(side="left", padx=(0, 8))
+        self.folder_lbl = ttk.Label(bar, text="", style="FolderBar.TLabel")
+        self.folder_lbl.pack(side="left", fill="x", expand=True)
+        self.folder_btn = ttk.Button(bar, text="Open", width=6, style="Card.TButton", takefocus=False,
+                                     command=lambda: self._folder and open_folder(self._folder))
+        self.folder_btn.pack(side="left", padx=(8, 0))
+        self.folder_bar = bar
+        self._folder = None
+
+    def folder_paths(self):
+        return self.items
+
+    def fit_columns(self):
+        """Share the list's width between the columns that show, keeping their proportions, so none gets cut off."""
+        shown = self.tree["displaycolumns"]
+        shown = list(self.tree["columns"]) if shown in ("#all", ("#all",)) else list(shown)
+        cols = ["#0"] + shown
+        width = self.tree.winfo_width()
+        if width < 50:
+            return
+        total = sum(self.col_widths[c] for c in cols)
+        for c in cols:
+            self.tree.column(c, width=max(40, int(width * self.col_widths[c] / total)), stretch=False)
+
+    def update_folder_bar(self):
+        text, self._folder = folder_summary(self.folder_paths())
+        if "where" in self.tree["columns"]:  # the Location column only earns its space when items come from several folders
+            several = len({os.path.dirname(p) for p in self.items}) > 1
+            shown = ("new", "where") if several else ("new",)
+            if tuple(self.tree["displaycolumns"]) != shown:
+                self.tree["displaycolumns"] = shown
+                self.fit_columns()
+        self.folder_lbl.config(text=f"📁   {text}" if text else "📁   Nothing loaded yet")
+        self.folder_btn.state(["!disabled"] if self._folder and os.path.isdir(self._folder) else ["disabled"])
 
     def load(self, paths, add):
         paths = [os.path.normpath(p) for p in paths]
@@ -1392,6 +1559,8 @@ class Tab(ttk.Frame):
         t = RowBuffer()
         self._build(t)
         commit_rows(self.tree, t)
+        if hasattr(self, "folder_bar"):
+            self.update_folder_bar()
 
     def schedule_refresh(self):
         """While typing, wait a moment and refresh once instead of on every key."""
@@ -1432,11 +1601,11 @@ class RenameFilesTab(Tab):
 
     def build(self):
         self.picker = FilePicker(self, self.load)
+        self.top = [self.picker.row]
         self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_types=True, remember=True,
                              hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx.  {date} = the file's date.")
-        body = card(self, "Preview", "Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.", fill="both", expand=True)
-        frame, self.tree = make_tree(body, ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
-        frame.pack(fill="both", expand=True)
+        self.preview_card("Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.",
+                          ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
         self.tree.bind("<Delete>", self.drop_selected)
 
     def after_load(self):
@@ -1476,15 +1645,15 @@ class RenameFoldersTab(Tab):
     def build(self):
         row = ttk.Frame(self)
         row.pack(fill="x", pady=(0, 10))
+        self.top = [row]
         ttk.Button(row, text="＋  Add Folder", style="Accent.TButton", command=self.add_folder).pack(side="left")
         ttk.Button(row, text="Add All Folders Inside...", command=self.add_children).pack(side="left", padx=(8, 0))
         self.count = ttk.Label(row, text="No folders", style="Pill.TLabel")
         self.count.pack(side="right")
         ttk.Button(row, text="Clear List", command=lambda: self.load([], False)).pack(side="right", padx=(0, 10))
         self.rules = RuleBox(self, "Rename", self.schedule_refresh)
-        body = card(self, "Preview", "Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.", fill="both", expand=True)
-        frame, self.tree = make_tree(body, ("new", "where"), ("Current folder name", "New name", "Location"), (250, 250, 260))
-        frame.pack(fill="both", expand=True)
+        self.preview_card("Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.",
+                          ("new", "where"), ("Current folder name", "New name", "Location"), (250, 250, 260))
         self.tree.bind("<Delete>", self.drop_selected)
 
     def add_folder(self):
@@ -1545,15 +1714,13 @@ class CreateFoldersTab(Tab):
         self.dest_dir = None
         self.picker = FilePicker(self, self.load)
 
+        # Group by and Output sit side by side under the file buttons, in both layouts
         row = ttk.Frame(self)
         row.pack(fill="x")
-        left = ttk.Frame(row)
-        left.pack(side="left", fill="both", expand=True, padx=(0, 5))
-        right = ttk.Frame(row)
-        right.pack(side="left", fill="both", expand=True, padx=(5, 0))
+        self.top = [self.picker.row, row]
 
         # grouping card
-        g = card(left, "Group by", fill="both", expand=True)
+        g = card(row, "Group by", side="left", fill="both", expand=True, padx=(0, 5), pady=0)
         self.mode = tk.StringVar(value="similar")
         ttk.Radiobutton(g, text="Name similarity", variable=self.mode, value="similar",
                         command=self.refresh).grid(row=0, column=0, columnspan=2, sticky="w")
@@ -1578,7 +1745,7 @@ class CreateFoldersTab(Tab):
             v.trace_add("write", lambda *_: self.schedule_refresh())
 
         # output card
-        o = card(right, "Output", fill="both", expand=True)
+        o = card(row, "Output", side="left", fill="both", expand=True, padx=(5, 0), pady=0)
         self.action = tk.StringVar(value="move")
         rb = ttk.Frame(o, style="CardIn.TFrame")
         rb.grid(row=0, column=0, columnspan=3, sticky="w")
@@ -1601,14 +1768,16 @@ class CreateFoldersTab(Tab):
         ttk.Button(bb, text="Reset", width=6, style="Ghost.TButton", command=self.reset_dest).pack(side="left", padx=(4, 0))
         o.columnconfigure(1, weight=1)
 
-        ttk.Frame(self, height=10).pack()
         self.rules = RuleBox(self, "Folder names", self.schedule_refresh, hint="Example: Add prefix  Props_  →  Props_Barrel")
-        body = card(self, "Preview", "Double-click a folder to rename it.  Select files + Delete to remove them.",
-                    fill="both", expand=True)
-        frame, self.tree = make_tree(body, ("new", "count"), ("Folder / File", "New name", "Files"), (300, 300, 60))
-        frame.pack(fill="both", expand=True)
+        self.preview_card("Double-click a folder to rename it.  Select files + Delete to remove them.",
+                          ("new", "count"), ("Folder / File", "New name", "Files"), (300, 300, 60), folder_bar=False)
         self.tree.bind("<Double-1>", self.rename_folder)
         self.tree.bind("<Delete>", self.drop_selected)
+
+    def arrange(self, layout):
+        # Group by and Output already sit side by side here, and the rename boxes wouldn't fit
+        # under them in a narrow column, so this tab keeps the long layout either way.
+        super().arrange("stacked")
 
     def apply_workflow(self, wf):
         """Fill the Group by box with the Workflow's starting values."""
@@ -1715,6 +1884,70 @@ class CreateFoldersTab(Tab):
         verb = "Copy" if self.copying() else "Move"
         folders = len({os.path.dirname(d) for _, d in self.plan})
         return messagebox.askyesno("Confirm", f"{verb} {len(self.plan)} files into {folders} folders?" + clash_note(self.clashes))
+
+
+# ---------------------------------------------------------------- home page
+HOME_TOOLS = [  # (name, what it does, tab index)
+    ("Rename Files", "Prefixes, suffixes, find & replace, and type prefixes like SM_ and T_.", 0),
+    ("Rename Folders", "Rename a set of folders, or every folder inside one.", 1),
+    ("Create Folders", "Sort files into folders by shared name, like Barrel_01_*.", 2),
+]
+
+
+class HomePage(ttk.Frame):
+    """What tidy opens on: the three tools as cards, and a place to drop files. Built from the same
+    rounded cards, buttons and text styles as the tool pages, so it follows the theme like they do."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, padding=(0, 14, 0, 10))
+        self.app = app
+        head = ttk.Frame(self)
+        head.pack(fill="x", pady=(0, 10))
+        ttk.Label(head, text="What do you want to tidy?", style="Section.TLabel").pack(side="left", padx=(2, 0))
+        ttk.Label(head, text="Pick a tool, or drop files or a project folder anywhere on this window.",
+                  style="Muted.TLabel").pack(side="left", padx=10, pady=(3, 0))
+        row = ttk.Frame(self)
+        row.pack(fill="x")
+        for i, (name, what, tab) in enumerate(HOME_TOOLS):
+            outer = ttk.Frame(row, style="Card.TFrame", padding=(16, 12))
+            outer.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 5, 0 if i == 2 else 5))
+            row.columnconfigure(i, weight=1, uniform="tools")
+            inner = ttk.Frame(outer, style="CardIn.TFrame")
+            inner.pack(fill="both", expand=True)
+            title = ttk.Label(inner, text=name, style="CardTitle.TLabel")
+            title.pack(anchor="w")
+            desc = ttk.Label(inner, text=what, style="CardHint.TLabel", wraplength=260, justify="left")
+            desc.pack(anchor="w", fill="x", pady=(4, 12))
+            ttk.Button(inner, text="Open", width=8, takefocus=False,
+                       style="CardAccent.TButton" if i == 0 else "Card.TButton",
+                       command=lambda t=tab: app.show_tab(t)).pack(anchor="w", side="bottom")
+            for w in (outer, inner, title, desc):  # the whole card opens the tool, not just the button
+                w.configure(cursor="hand2")
+                w.bind("<Button-1>", lambda _e, t=tab: app.show_tab(t))
+        # drop zone: a card like Preview, with the message in the middle
+        body = card(self, "Drop files here", "tidy will ask what to do with them.", fill="both", expand=True, pady=(10, 0))
+        mid = ttk.Frame(body, style="CardIn.TFrame")
+        mid.place(relx=0.5, rely=0.45, anchor="center")
+        ttk.Label(mid, text="Drop files or a project folder here", style="CardTitle.TLabel").pack()
+        ttk.Label(mid, text="or", style="CardHint.TLabel").pack(pady=(4, 8))
+        self.drop_btn = ttk.Button(mid, text="＋  Select Files", style="CardAccent.TButton", command=self.pick_files)
+        self.drop_btn.pack()
+
+    def pick_files(self):
+        paths = filedialog.askopenfilenames(title="Select files", filetypes=FILE_TYPES)
+        if paths:
+            self.app.show_tab(0)
+            self.app.files_tab.load(list(paths), False)
+
+    def ask(self, paths):
+        """Files were dropped on Home: ask which tool they're for."""
+        app = self.app
+        items = [("WHAT SHOULD TIDY DO?", None, None),
+                 ("Rename these files", lambda: app.open_with(0, paths), None)]
+        if any(os.path.isdir(p) for p in paths):
+            items.append(("Rename these folders", lambda: app.open_with(1, paths), None))
+        items.append(("Sort the files into folders", lambda: app.open_with(2, paths), None))
+        self.menu = PopupMenu(self.drop_btn, items, width=260)
 
 
 # ---------------------------------------------------------------- settings
@@ -1828,6 +2061,9 @@ class App(tk.Tk):
         self.iconphoto(True, *[self.logo_imgs[k] for k in ("256", "64", "32", "16")])
         self.undo_log = []  # (src, dst, was_copy)
         self.workflow = get_workflow(self.settings.get("workflow", DEFAULT_WORKFLOW))["id"]
+        self.layout_mode = self.settings.get("layout", DEFAULT_LAYOUT)
+        if self.layout_mode not in LAYOUTS:
+            self.layout_mode = DEFAULT_LAYOUT
 
         head = ttk.Frame(self, padding=(22, 16, 22, 6))
         head.pack(fill="x")
@@ -1863,9 +2099,9 @@ class App(tk.Tk):
 
         # Tabs: all three pages are built once and stacked in the same spot.
         # Switching just brings the finished page to the front, so nothing has to redraw piece by piece.
-        tabbar = ttk.Frame(self, padding=(16, 0, 16, 0))
+        tabbar = self.tabbar = ttk.Frame(self, padding=(16, 0, 16, 0))
         tabbar.pack(fill="x")
-        stack = ttk.Frame(self)
+        stack = self.stack = ttk.Frame(self)
         stack.pack(fill="both", expand=True, padx=16)
         stack.rowconfigure(0, weight=1)
         stack.columnconfigure(0, weight=1)
@@ -1875,14 +2111,29 @@ class App(tk.Tk):
         self.create_tab = CreateFoldersTab(stack, self)
         self.tabs = (self.files_tab, self.folders_tab, self.create_tab)
         self.tab_btns = []
+        self.home_btn = ttk.Button(tabbar, text="Home", style="Tab.TButton", takefocus=False, command=self.show_home)
+        self.home_btn.pack(side="left", padx=(0, 4))
         for i, (page, label) in enumerate(zip(self.tabs, ("Rename Files", "Rename Folders", "Create Folders"))):
             page.grid(row=0, column=0, sticky="nsew")
             b = ttk.Button(tabbar, text=label, style="Tab.TButton", takefocus=False,
                            command=lambda i=i: self.show_tab(i))
             b.pack(side="left", padx=(0, 4))
             self.tab_btns.append(b)
+        # Layout switch at the right of the tabs: Columns (rules left, list right) or Stacked (the long layout)
+        self.layout_btns = {}
+        for key, label in (("stacked", "Stacked"), ("columns", "Columns")):
+            b = ttk.Button(tabbar, text=label, style="Seg.TButton", takefocus=False,
+                           command=lambda k=key: self.set_layout(k))
+            b.pack(side="right", padx=(4, 0))
+            self.layout_btns[key] = b
+        ttk.Label(tabbar, text="Layout", style="Muted.TLabel").pack(side="right", padx=(0, 6))
+        self.mark_layout()
+        self.home = HomePage(stack, self)
+        self.home.grid(row=0, column=0, sticky="nsew")
         self.current = 0
+        self.home_showing = False
         self.show_tab(0)
+        self.show_home()  # tidy opens on Home
         # drag files or folders from File Explorer onto the window (Windows)
         if enable_drop(self, self.on_drop):
             self.status.config(text="Ready. Tip: you can drag files or folders onto this window")
@@ -1942,14 +2193,28 @@ class App(tk.Tk):
         loaded = f"Loaded the ★ {wf['starter']['name']} preset." if wf.get("starter") else "Rename boxes cleared."
         self.status.config(text=f"Workflow: {wf['name']}.  {loaded}", style="Muted.TLabel")
 
+    def set_layout(self, layout):
+        self.layout_mode = layout
+        update_settings(self.settings, lambda s: s.update(layout=layout))
+        self.mark_layout()
+        for t in self.tabs:
+            t.arrange(layout)
+
+    def mark_layout(self):
+        for k, b in self.layout_btns.items():
+            b.state(["selected"] if k == self.layout_mode else ["!selected"])
+
     def toggle_all_presets(self):
         show = not self.settings.get("show_all_presets", False)
         update_settings(self.settings, lambda s: s.update(show_all_presets=show))
 
     def on_drop(self, paths):
         """Files or folders were dropped on the window: add them to the tab that's showing."""
-        tab = self.current_tab()
         paths = [os.path.normpath(p) for p in paths if os.path.exists(p)]
+        if self.home_showing and paths:
+            self.home.ask(paths)
+            return
+        tab = self.current_tab()
         if tab is self.folders_tab:
             items = [p for p in paths if os.path.isdir(p)]
             word = "folder"
@@ -2003,7 +2268,22 @@ class App(tk.Tk):
                  for key, label in (("system", "System"), ("light", "Light"), ("grey", "Deep Slate"), ("dark", "Dark"))]
         PopupMenu(self.theme_btn, items, width=170)
 
+    def show_home(self):
+        self.home_showing = True
+        self.home.tkraise()
+        self.home_btn.state(["selected"])
+        for b in self.tab_btns:
+            b.state(["!selected"])
+        self.update_idletasks()
+
+    def open_with(self, i, paths):
+        """Open a tool with files that were dropped on Home."""
+        self.show_tab(i)
+        self.on_drop(paths)
+
     def show_tab(self, i):
+        self.home_showing = False
+        self.home_btn.state(["!selected"])
         self.current = i
         self.tabs[i].refresh_if_changed()  # update the list before the page is shown, not after
         self.tabs[i].tkraise()
