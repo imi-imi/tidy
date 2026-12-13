@@ -25,6 +25,7 @@ TAGLINE = "Made for Creatives"
 REPO_URL = "https://github.com/imi-imi/tidy"
 PROFILE_URL = "https://github.com/imi-imi"
 RELEASES_API = "https://api.github.com/repos/imi-imi/tidy/releases/latest"
+IS_MAC = sys.platform == "darwin"
 
 
 def version_tuple(v):
@@ -38,7 +39,14 @@ def fetch_latest(timeout=5):
         import urllib.request
         req = urllib.request.Request(RELEASES_API, headers={"Accept": "application/vnd.github+json",
                                                             "User-Agent": "tidy-update-check"})
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        ctx = None
+        try:  # the Mac app carries its own list of trusted certificates (the system's isn't reachable)
+            import ssl
+            import certifi
+            ctx = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            pass
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
             data = json.load(r)
         return data["tag_name"].lstrip("v"), data.get("html_url") or REPO_URL + "/releases/latest"
     except Exception:
@@ -615,6 +623,8 @@ def system_prefers_light():
 
 def setup_theme(root):
     """One-time setup: fonts, rounded pieces, layouts. Colors are applied by set_theme()."""
+    if IS_MAC:  # Mac Tk counts font points at 72 per inch (Windows: 96), so text would look a quarter smaller
+        root.tk.call("tk", "scaling", 96 / 72)
     F = pick_font()
     root.F = F
     for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
@@ -843,11 +853,14 @@ class PopupMenu(tk.Toplevel):
         self.overrideredirect(True)
         key = key_color(C["bg"])
         self.configure(bg=key)
-        if os.name == "nt":  # make the corners outside the rounded panel see-through
-            try:
+        try:  # make the corners outside the rounded panel see-through
+            if os.name == "nt":
                 self.wm_attributes("-transparentcolor", key)
-            except tk.TclError:
-                pass
+            elif IS_MAC:
+                self.wm_attributes("-transparent", True)
+                self.configure(bg="systemTransparent")
+        except tk.TclError:
+            pass
         F = anchor.winfo_toplevel().F
         panel = ttk.Frame(self, style="Popup.TFrame", padding=7)
         panel.pack(fill="both")
@@ -1309,9 +1322,11 @@ def files_in_folder(folder, recursive=False):
 
 
 def enable_drop(widget, on_drop):
-    """Windows only: let files and folders be dragged onto the window from File Explorer.
-    on_drop gets the list of dropped paths. Uses the plain Windows API, so nothing extra to install.
-    Returns True if drag and drop is on."""
+    """Let files and folders be dragged onto the window from File Explorer or Finder.
+    on_drop gets the list of dropped paths. Windows uses the plain Windows API (nothing extra to install);
+    the Mac app uses tkinterdnd2, which the Mac build bundles. Returns True if drag and drop is on."""
+    if IS_MAC:
+        return enable_drop_mac(widget, on_drop)
     if os.name != "nt":
         return False
     try:
@@ -1354,6 +1369,34 @@ def enable_drop(widget, on_drop):
         old = user32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, ctypes.cast(widget._drop_proc, ctypes.c_void_p))
         shell32.DragAcceptFiles(hwnd, True)
         poll()
+        return True
+    except Exception:
+        return False  # drag and drop is a convenience: the buttons still work
+
+
+def enable_drop_mac(widget, on_drop):
+    """Mac: accept files dropped from Finder anywhere on the window, using tkinterdnd2 if it's there."""
+    try:
+        from tkinterdnd2 import TkinterDnD, DND_FILES
+        TkinterDnD._require(widget)
+
+        def dropped(e):
+            paths = list(widget.tk.splitlist(e.data))
+            if paths:
+                widget.after_idle(on_drop, paths)
+            return e.action
+
+        def register(w):  # Tk only sends a drop to the exact widget under the pointer
+            try:
+                w.drop_target_register(DND_FILES)
+                w.dnd_bind("<<Drop>>", dropped)
+            except Exception:
+                pass
+            for child in w.winfo_children():
+                if not isinstance(child, tk.Toplevel):
+                    register(child)
+
+        register(widget)
         return True
     except Exception:
         return False  # drag and drop is a convenience: the buttons still work
@@ -1607,6 +1650,7 @@ class RenameFilesTab(Tab):
         self.preview_card("Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.",
                           ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
         self.tree.bind("<Delete>", self.drop_selected)
+        self.tree.bind("<BackSpace>", self.drop_selected)  # the Mac "delete" key
 
     def after_load(self):
         self.picker.set_count(len(self.items))
@@ -1655,6 +1699,7 @@ class RenameFoldersTab(Tab):
         self.preview_card("Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.",
                           ("new", "where"), ("Current folder name", "New name", "Location"), (250, 250, 260))
         self.tree.bind("<Delete>", self.drop_selected)
+        self.tree.bind("<BackSpace>", self.drop_selected)  # the Mac "delete" key
 
     def add_folder(self):
         d = filedialog.askdirectory(title="Pick a folder to rename")
@@ -1773,6 +1818,7 @@ class CreateFoldersTab(Tab):
                           ("new", "count"), ("Folder / File", "New name", "Files"), (300, 300, 60), folder_bar=False)
         self.tree.bind("<Double-1>", self.rename_folder)
         self.tree.bind("<Delete>", self.drop_selected)
+        self.tree.bind("<BackSpace>", self.drop_selected)  # the Mac "delete" key
 
     def arrange(self, layout):
         # Group by and Output already sit side by side here, and the rename boxes wouldn't fit
@@ -1952,7 +1998,10 @@ class HomePage(ttk.Frame):
 
 # ---------------------------------------------------------------- settings
 def settings_path():
-    base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+    if IS_MAC:
+        base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
+    else:
+        base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
     return os.path.join(base, "tidy", "settings.json")
 
 
@@ -2149,6 +2198,8 @@ class App(tk.Tk):
                 self.status.config(text=f'Restored your last setup: preset "{preset}"' if preset
                                    else "Restored your last Rename boxes", style="Muted.TLabel")
         self.protocol("WM_DELETE_WINDOW", self.on_close)
+        if IS_MAC:  # the "About tidy" item in the Mac menu bar opens tidy's own About window
+            self.createcommand("tkAboutDialog", lambda: AboutDialog(self))
 
     def remember_setup(self, preset_name):
         """Remember which preset was just loaded (or None) and what the Rename Files boxes hold."""

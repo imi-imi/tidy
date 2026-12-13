@@ -11,8 +11,9 @@ Currently, tidy has Workflows for everyday files, as well as specialties such as
 - **Video & VFX**
 
 [![Download tidy.exe for Windows](https://img.shields.io/badge/Download-tidy.exe%20for%20Windows-2563eb?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)
+[![Download tidy.dmg for Mac](https://img.shields.io/badge/Download-tidy.dmg%20for%20Mac-2563eb?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.dmg)
 
-No install needed: download it and double-click.
+No install needed on Windows: download it and double-click. On a Mac, open the dmg and drag tidy into Applications.
 
 | Light | Deep Slate | Dark |
 |---|---|---|
@@ -23,6 +24,16 @@ No install needed: download it and double-click.
 **[Download tidy.exe](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)** (Windows). No install and no Python needed: download it and double-click. All versions are on the [Releases page](https://github.com/imi-imi/tidy/releases). [Code signing policy](CODE_SIGNING_POLICY.md).
 
 Windows may show "Windows protected your PC" the first time, because the exe isn't signed. Click **More info > Run anyway**.
+
+**[Download tidy.dmg](https://github.com/imi-imi/tidy/releases/latest/download/tidy.dmg)** (Mac, Apple Silicon and Intel, macOS 11 or newer). Open it and drag **tidy** onto the **Applications** folder.
+
+The first time you open it, your Mac says it can't check tidy for malware, because tidy isn't registered with Apple (that costs $99 a year). To open it anyway:
+
+1. Open tidy once and click **Done** (or **OK**) on the warning.
+2. Open **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to "tidy was blocked".
+3. Confirm with your password. After that, tidy opens normally.
+
+On macOS 14 or older you can instead right-click tidy in Applications, choose **Open**, then **Open** again.
 
 ## Features
 
@@ -71,7 +82,7 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 - Files that were moved, renamed or deleted outside the app show in red and are skipped
 - The list clears after each run
 - **Undo Last Action** puts everything back
-- **Drag and drop** (Windows): drop files or folders from File Explorer onto the window to add them to the tab you're on
+- **Drag and drop:** drop files or folders from File Explorer or Finder onto the window to add them to the tab you're on
 
 ## For developers
 
@@ -95,7 +106,9 @@ python -m unittest discover tests
 2. Double-click `build_exe.bat`.
 3. `tidy.exe` appears in the same folder.
 
-Official releases are built automatically by GitHub whenever `VERSION` changes.
+**Build the Mac app yourself:** on a Mac with Python from [python.org](https://www.python.org/downloads/), run `bash tools/build_mac.sh`. `dist/tidy.dmg` appears.
+
+Official releases (`tidy.exe` and `tidy.dmg`) are built automatically by GitHub whenever `VERSION` changes.
 
 ### Project files
 
@@ -103,10 +116,11 @@ Official releases are built automatically by GitHub whenever `VERSION` changes.
 |---|---|
 | `tidy.py` | The whole app |
 | `build_exe.bat` | One-click Windows .exe build (uses PyInstaller) |
+| `tools/build_mac.sh` | Mac build: `tidy.app` wrapped in `tidy.dmg` (uses PyInstaller) |
 | `VERSION` | The current version. Changing it publishes a new release |
 | `tests/test_tidy.py` | Automatic checks for the rename, clash and grouping logic |
 | `.github/workflows/tests.yml` | Runs the tests on GitHub for every pull request |
-| `.github/workflows/release.yml` | Builds `tidy.exe` on GitHub and publishes it as a Release whenever `VERSION` changes |
+| `.github/workflows/release.yml` | Builds `tidy.exe` and `tidy.dmg` on GitHub and publishes it as a Release whenever `VERSION` changes |
 | `assets/` | Logo (light and dark), `tidy.ico` for the exe, screenshots |
 | `tools/make_logo.py` | Draws the logo and `tidy.ico` (needs cairocffi) |
 | `tools/make_images.py` | Regenerates the rounded UI pieces and logos embedded in `tidy.py` from the colors in `PALETTES` (needs Pillow + cairocffi) |
