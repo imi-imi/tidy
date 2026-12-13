@@ -721,6 +721,7 @@ def set_theme(root, mode):
     s.configure("Done.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, 9, "bold"))
     s.configure("Title.TLabel", background=C["bg"], foreground=C["text"], font=(F, 18, "bold"))
     s.configure("Sub.TLabel", background=C["bg"], foreground=C["muted"], font=(F, 10))
+    s.configure("Section.TLabel", background=C["bg"], foreground=C["text"], font=(F, 13, "bold"))
     s.configure("FolderBar.TLabel", background=C["card"], foreground=C["text"], font=(F, 10, "bold"), padding=(12, 6))
     s.configure("Tagline.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, 9, "bold"))
     s.configure("AboutTagline.TLabel", background=C["card"], foreground=C["accent2"], font=(F, 10, "bold"))
@@ -1886,68 +1887,51 @@ class CreateFoldersTab(Tab):
 
 
 # ---------------------------------------------------------------- home page
-HOME_TOOLS = [  # (glyph, name, what it does, tab index)
-    ("Aa", "Rename Files", "Prefixes, suffixes, find & replace, and type prefixes like SM_ and T_.", 0),
-    ("▤", "Rename Folders", "Rename a set of folders, or every folder inside one.", 1),
-    ("⊞", "Create Folders", "Sort files into folders by shared name, like Barrel_01_*.", 2),
+HOME_TOOLS = [  # (name, what it does, tab index)
+    ("Rename Files", "Prefixes, suffixes, find & replace, and type prefixes like SM_ and T_.", 0),
+    ("Rename Folders", "Rename a set of folders, or every folder inside one.", 1),
+    ("Create Folders", "Sort files into folders by shared name, like Barrel_01_*.", 2),
 ]
 
 
 class HomePage(ttk.Frame):
-    """What tidy opens on: the three tools as big tiles, and a place to drop files."""
+    """What tidy opens on: the three tools as cards, and a place to drop files. Built from the same
+    rounded cards, buttons and text styles as the tool pages, so it follows the theme like they do."""
 
     def __init__(self, parent, app):
-        super().__init__(parent, padding=(0, 8, 0, 10))
+        super().__init__(parent, padding=(0, 14, 0, 10))
         self.app = app
-        self.painted = []  # (widget, {option: color name}) so a theme switch can recolor the plain tk parts
-        F = app.F
-        self.paint(tk.Label(self, text="What do you want to tidy?", font=(F, 17, "bold"), anchor="w"),
-                   bg="bg", fg="text").pack(fill="x", padx=4)
-        self.paint(tk.Label(self, text="Pick a tool, or drop files or a project folder anywhere on this window.",
-                            font=(F, 10), anchor="w"), bg="bg", fg="muted").pack(fill="x", padx=4, pady=(2, 14))
+        head = ttk.Frame(self)
+        head.pack(fill="x", pady=(0, 10))
+        ttk.Label(head, text="What do you want to tidy?", style="Section.TLabel").pack(side="left", padx=(2, 0))
+        ttk.Label(head, text="Pick a tool, or drop files or a project folder anywhere on this window.",
+                  style="Muted.TLabel").pack(side="left", padx=10, pady=(3, 0))
         row = ttk.Frame(self)
         row.pack(fill="x")
-        for i, (glyph, name, what, tab) in enumerate(HOME_TOOLS):
-            outer = ttk.Frame(row, style="Card.TFrame", padding=(18, 16), cursor="hand2")
-            outer.pack(side="left", fill="both", expand=True, padx=(0 if i == 0 else 6, 0 if i == 2 else 6))
-            inner = ttk.Frame(outer, style="CardIn.TFrame", cursor="hand2")
+        for i, (name, what, tab) in enumerate(HOME_TOOLS):
+            outer = ttk.Frame(row, style="Card.TFrame", padding=(16, 12))
+            outer.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 5, 0 if i == 2 else 5))
+            row.columnconfigure(i, weight=1, uniform="tools")
+            inner = ttk.Frame(outer, style="CardIn.TFrame")
             inner.pack(fill="both", expand=True)
-            first = i == 0
-            parts = [outer, inner,
-                     self.paint(tk.Label(inner, text=glyph, font=(F, 15, "bold"), width=3, pady=4),
-                                bg="sel" if first else "field", fg="on_accent" if first else "accent2"),
-                     self.paint(tk.Label(inner, text=name, font=(F, 12, "bold"), anchor="w"), bg="card", fg="text"),
-                     self.paint(tk.Label(inner, text=what, font=(F, 9), anchor="w", justify="left", wraplength=250),
-                                bg="card", fg="muted"),
-                     self.paint(tk.Label(inner, text="Open  →", font=(F, 10, "bold"), anchor="w"), bg="card", fg="accent2")]
-            parts[2].pack(anchor="w")
-            parts[3].pack(fill="x", pady=(12, 2))
-            parts[4].pack(fill="x")
-            parts[5].pack(fill="x", pady=(12, 0))
-            for w in parts:
+            title = ttk.Label(inner, text=name, style="CardTitle.TLabel")
+            title.pack(anchor="w")
+            desc = ttk.Label(inner, text=what, style="CardHint.TLabel", wraplength=260, justify="left")
+            desc.pack(anchor="w", fill="x", pady=(4, 12))
+            ttk.Button(inner, text="Open", width=8, takefocus=False,
+                       style="CardAccent.TButton" if i == 0 else "Card.TButton",
+                       command=lambda t=tab: app.show_tab(t)).pack(anchor="w", side="bottom")
+            for w in (outer, inner, title, desc):  # the whole card opens the tool, not just the button
                 w.configure(cursor="hand2")
                 w.bind("<Button-1>", lambda _e, t=tab: app.show_tab(t))
-        # drop zone
-        zone = self.paint(tk.Frame(self, highlightthickness=2), bg="bg", highlightbackground="border",
-                          highlightcolor="border")
-        zone.pack(fill="x", pady=(16, 0))
-        mid = self.paint(tk.Frame(zone), bg="bg")
-        mid.pack(pady=22)
-        self.paint(tk.Label(mid, text="⇣  Drop files or a project folder here", font=(F, 12, "bold")),
-                   bg="bg", fg="text").pack()
-        self.paint(tk.Label(mid, text="tidy will ask what to do with them", font=(F, 9)),
-                   bg="bg", fg="muted").pack(pady=(2, 10))
-        self.drop_btn = ttk.Button(mid, text="＋  Select Files", style="Accent.TButton", command=self.pick_files)
+        # drop zone: a card like Preview, with the message in the middle
+        body = card(self, "Drop files here", "tidy will ask what to do with them.", fill="both", expand=True, pady=(10, 0))
+        mid = ttk.Frame(body, style="CardIn.TFrame")
+        mid.place(relx=0.5, rely=0.45, anchor="center")
+        ttk.Label(mid, text="Drop files or a project folder here", style="CardTitle.TLabel").pack()
+        ttk.Label(mid, text="or", style="CardHint.TLabel").pack(pady=(4, 8))
+        self.drop_btn = ttk.Button(mid, text="＋  Select Files", style="CardAccent.TButton", command=self.pick_files)
         self.drop_btn.pack()
-
-    def paint(self, w, **colors):
-        self.painted.append((w, colors))
-        w.configure(**{k: C[v] for k, v in colors.items()})
-        return w
-
-    def recolor(self):
-        for w, colors in self.painted:
-            w.configure(**{k: C[v] for k, v in colors.items()})
 
     def pick_files(self):
         paths = filedialog.askopenfilenames(title="Select files", filetypes=FILE_TYPES)
@@ -2127,8 +2111,8 @@ class App(tk.Tk):
         self.create_tab = CreateFoldersTab(stack, self)
         self.tabs = (self.files_tab, self.folders_tab, self.create_tab)
         self.tab_btns = []
-        ttk.Button(tabbar, text="←  Home", style="Tab.TButton", takefocus=False,
-                   command=self.show_home).pack(side="left", padx=(0, 4))
+        self.home_btn = ttk.Button(tabbar, text="Home", style="Tab.TButton", takefocus=False, command=self.show_home)
+        self.home_btn.pack(side="left", padx=(0, 4))
         for i, (page, label) in enumerate(zip(self.tabs, ("Rename Files", "Rename Folders", "Create Folders"))):
             page.grid(row=0, column=0, sticky="nsew")
             b = ttk.Button(tabbar, text=label, style="Tab.TButton", takefocus=False,
@@ -2267,8 +2251,6 @@ class App(tk.Tk):
     def apply_mode(self, mode):
         self.mode = mode
         set_theme(self, mode)
-        if hasattr(self, "home"):
-            self.home.recolor()
         for t in self.tabs:
             t.refresh()  # redraw rows with the new stripe/colors
 
@@ -2288,8 +2270,10 @@ class App(tk.Tk):
 
     def show_home(self):
         self.home_showing = True
-        self.tabbar.pack_forget()  # Home has its own big buttons for the tools
         self.home.tkraise()
+        self.home_btn.state(["selected"])
+        for b in self.tab_btns:
+            b.state(["!selected"])
         self.update_idletasks()
 
     def open_with(self, i, paths):
@@ -2298,9 +2282,8 @@ class App(tk.Tk):
         self.on_drop(paths)
 
     def show_tab(self, i):
-        if self.home_showing:
-            self.home_showing = False
-            self.tabbar.pack(fill="x", before=self.stack)
+        self.home_showing = False
+        self.home_btn.state(["!selected"])
         self.current = i
         self.tabs[i].refresh_if_changed()  # update the list before the page is shown, not after
         self.tabs[i].tkraise()
