@@ -217,6 +217,11 @@ class DragDropTests(unittest.TestCase):
             for n in ("Barrel.fbx", "Crate.fbx", os.path.join("tex", "T_Barrel.png")):
                 os.makedirs(os.path.dirname(os.path.join(d, n)), exist_ok=True)
                 open(os.path.join(d, n), "w").close()
+            # tidy opens on Home, where a drop asks which tool to use instead of loading anything
+            self.drop(app, [os.path.join(d, "Barrel.fbx"), os.path.join(d, "tex")])
+            self.assertEqual(app.files_tab.items, [])
+            app.home.menu.close()
+            app.show_tab(0)
             self.drop(app, [os.path.join(d, "Barrel.fbx"), os.path.join(d, "tex")])
             got = sorted(os.path.basename(p) for p in app.files_tab.items)
             self.assertEqual(got, ["Barrel.fbx", "T_Barrel.png"])
@@ -448,3 +453,20 @@ class WorkflowTests(unittest.TestCase):
         files = ["DOORWood_Creak_RK_Lib.wav", "DOORWood_Slam_RK_Lib.wav", "FOOTGravel_Run_RK_Lib.wav"]
         groups = tidy.group_similar(files, tidy.get_workflow("audio")["folders"]["parts"])
         self.assertEqual(sorted(groups), ["DOORWood", "FOOTGravel_Run_RK_Lib"])
+
+
+class FolderBarTests(unittest.TestCase):
+    def test_one_folder(self):
+        a = os.path.join("proj", "Barrel")
+        self.assertEqual(tidy.folder_summary([os.path.join(a, "x.fbx"), os.path.join(a, "y.png")]), (a, a))
+
+    def test_several_folders_show_the_shared_parent(self):
+        text, folder = tidy.folder_summary([os.path.join("proj", "A", "x.fbx"), os.path.join("proj", "B", "y.fbx")])
+        self.assertEqual(folder, "proj")
+        self.assertTrue(text.startswith("2 folders inside"))
+
+    def test_nothing_loaded(self):
+        self.assertEqual(tidy.folder_summary([]), (None, None))
+
+    def test_default_layout_is_known(self):
+        self.assertIn(tidy.DEFAULT_LAYOUT, tidy.LAYOUTS)

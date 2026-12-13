@@ -2,7 +2,7 @@
 
 # tidy
 
-An app for everyday file organization, made with creatives in mind. Bulk rename files and folders, and sort files into folders by name.
+**Made for Creatives.** Bulk rename files and folders, and sort files into folders by name. Built for 3D artists, photographers, sound designers and video editors, and handy for everyday files too.
 
 Currently, tidy has Workflows for everyday files, as well as specialties such as:
 - **3D Art**
@@ -36,6 +36,11 @@ The first time you open it, your Mac says it can't check tidy for malware, becau
 On macOS 14 or older you can instead right-click tidy in Applications, choose **Open**, then **Open** again.
 
 ## Features
+
+**Home and layout**
+- tidy opens on **Home**: pick Rename Files, Rename Folders or Create Folders, or drop files or a project folder and tidy asks which one to use. The **Home** tab, first in the row of tabs, goes back
+- **Layout** switch at the right of the tabs: **Columns** (rename boxes on the left, the list on the right) or **Stacked** (everything top to bottom). tidy remembers your choice. Create Folders keeps its own layout either way
+- The bar under each list shows which folder the files are in, with an **Open** button. The Location column only shows when the files come from more than one folder
 
 **Workflows**
 - The first time tidy opens it asks **Choose your Workflow**: General, 3D Art, Photography, Audio & SFX or Video & VFX
