@@ -2,7 +2,7 @@
 
 # tidy
 
-An app for everyday file organization, made with creatives in mind. Bulk rename files and folders, and sort files into folders by name.
+**Made for Creatives.** Bulk rename files and folders, and sort files into folders by name. Built for 3D artists, photographers, sound designers and video editors, and handy for everyday files too.
 
 Currently, tidy has Workflows for everyday files, as well as specialties such as:
 - **3D Art**
