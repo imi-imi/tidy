@@ -481,7 +481,8 @@ class TextSizeTests(unittest.TestCase):
         self.assertEqual(tidy.text_factor("default"), 1.0)
         self.assertEqual(tidy.text_factor("something-new"), 1.0)
         tidy.TEXT["factor"] = tidy.text_factor("larger")
-        self.assertEqual(tidy.fs(10), 13)
+        self.assertEqual(tidy.fs(10), round(10 * tidy.BASE_TEXT * 1.3))
+        self.assertEqual(tidy.pt(10), 12)
 
     def test_default_is_a_known_size(self):
         self.assertIn(tidy.DEFAULT_TEXT_SIZE, [k for k, _l, _f in tidy.TEXT_SIZES])
