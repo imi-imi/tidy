@@ -1059,6 +1059,8 @@ class PopupMenu(tk.Toplevel):
         super().__init__(anchor)
         self.withdraw()
         self.overrideredirect(True)
+        if IS_MAC:  # keeps the borderless menu above tidy's window (a Mac would otherwise let it slip behind)
+            self.transient(anchor.winfo_toplevel())
         key = key_color(C["bg"])
         self.configure(bg=key)
         try:  # make the corners outside the rounded panel see-through
@@ -1489,6 +1491,9 @@ class UpdateDialog(tk.Toplevel):
         # a dark see-through layer over the app, so the prompt clearly sits on top of it
         self.scrim = tk.Toplevel(app)
         self.scrim.overrideredirect(True)
+        if IS_MAC:  # keep the dim layer and the prompt above tidy's window, never hidden behind it
+            self.scrim.transient(app)
+            self.transient(app)
         self.scrim.configure(bg="#000000")
         try:
             self.scrim.attributes("-alpha", 0.45)

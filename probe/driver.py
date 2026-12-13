@@ -41,5 +41,5 @@ def coords():
 app.after(250, beat)
 app.after(3000, coords)
 if os.environ.get("FAKE_UPDATE"):
-    app.after(4000, lambda: app.show_update("9.9.9", "https://github.com/imi-imi/tidy/releases", {}))
+    app.after(5500, lambda: app.show_update("9.9.9", "https://github.com/imi-imi/tidy/releases", {}))
 app.mainloop()

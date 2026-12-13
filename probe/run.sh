@@ -17,7 +17,8 @@ shot() {
   screencapture -x $OUT/s$n.png && sips -Z 700 $OUT/s$n.png >/dev/null && echo "IMG $n $(base64 -i $OUT/s$n.png | tr -d '\n')"
 }
 click() { cliclick "c:$(c $1)"; }
-shot "start (update prompt should show)" 3
+cliclick "c:$(c status)"; sleep 3; shot "update prompt shown while app is active" 3
+osascript -e 'tell application "Finder" to activate'; sleep 1; cliclick "c:$(c status)"; shot "after switching away and back"
 click tab2; shot "click dimmed app while update prompt open"
 click tab1; shot "Rename Folders after update prompt"
 click tab0; shot "Rename Files"
