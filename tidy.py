@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import threading
 import time
 import tkinter as tk
@@ -22,6 +23,7 @@ APP_VERSION = "1.3.3"   # keep in step with the VERSION file
 REPO_URL = "https://github.com/imi-imi/tidy"
 PROFILE_URL = "https://github.com/imi-imi"
 RELEASES_API = "https://api.github.com/repos/imi-imi/tidy/releases/latest"
+IS_MAC = sys.platform == "darwin"
 
 
 def version_tuple(v):
@@ -35,7 +37,14 @@ def fetch_latest(timeout=5):
         import urllib.request
         req = urllib.request.Request(RELEASES_API, headers={"Accept": "application/vnd.github+json",
                                                             "User-Agent": "tidy-update-check"})
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        ctx = None
+        try:  # the Mac app carries its own list of trusted certificates (the system's isn't reachable)
+            import ssl
+            import certifi
+            ctx = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            pass
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
             data = json.load(r)
         return data["tag_name"].lstrip("v"), data.get("html_url") or REPO_URL + "/releases/latest"
     except Exception:
@@ -584,6 +593,8 @@ def system_prefers_light():
 
 def setup_theme(root):
     """One-time setup: fonts, rounded pieces, layouts. Colors are applied by set_theme()."""
+    if IS_MAC:  # Mac Tk counts font points at 72 per inch (Windows: 96), so text would look a quarter smaller
+        root.tk.call("tk", "scaling", 96 / 72)
     F = pick_font()
     root.F = F
     for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
@@ -805,11 +816,14 @@ class PopupMenu(tk.Toplevel):
         self.overrideredirect(True)
         key = key_color(C["bg"])
         self.configure(bg=key)
-        if os.name == "nt":  # make the corners outside the rounded panel see-through
-            try:
+        try:  # make the corners outside the rounded panel see-through
+            if os.name == "nt":
                 self.wm_attributes("-transparentcolor", key)
-            except tk.TclError:
-                pass
+            elif IS_MAC:
+                self.wm_attributes("-transparent", True)
+                self.configure(bg="systemTransparent")
+        except tk.TclError:
+            pass
         F = anchor.winfo_toplevel().F
         panel = ttk.Frame(self, style="Popup.TFrame", padding=7)
         panel.pack(fill="both")
@@ -1464,6 +1478,7 @@ class RenameFilesTab(Tab):
         frame, self.tree = make_tree(body, ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
         frame.pack(fill="both", expand=True)
         self.tree.bind("<Delete>", self.drop_selected)
+        self.tree.bind("<BackSpace>", self.drop_selected)  # the Mac "delete" key
 
     def after_load(self):
         self.picker.set_count(len(self.items))
@@ -1512,6 +1527,7 @@ class RenameFoldersTab(Tab):
         frame, self.tree = make_tree(body, ("new", "where"), ("Current folder name", "New name", "Location"), (250, 250, 260))
         frame.pack(fill="both", expand=True)
         self.tree.bind("<Delete>", self.drop_selected)
+        self.tree.bind("<BackSpace>", self.drop_selected)  # the Mac "delete" key
 
     def add_folder(self):
         d = filedialog.askdirectory(title="Pick a folder to rename")
@@ -1635,6 +1651,7 @@ class CreateFoldersTab(Tab):
         frame.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", self.rename_folder)
         self.tree.bind("<Delete>", self.drop_selected)
+        self.tree.bind("<BackSpace>", self.drop_selected)  # the Mac "delete" key
 
     def apply_workflow(self, wf):
         """Fill the Group by box with the Workflow's starting values."""
@@ -1745,7 +1762,10 @@ class CreateFoldersTab(Tab):
 
 # ---------------------------------------------------------------- settings
 def settings_path():
-    base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+    if IS_MAC:
+        base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
+    else:
+        base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
     return os.path.join(base, "tidy", "settings.json")
 
 
