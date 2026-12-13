@@ -27,7 +27,8 @@ PROFILE_URL = "https://github.com/imi-imi"
 RELEASES_API = "https://api.github.com/repos/imi-imi/tidy/releases/latest"
 IS_MAC = sys.platform == "darwin"
 
-# Text size: every font size goes through fs(), so one setting makes all text bigger or smaller.
+# Text size: text you read (lists, boxes, labels, hints) goes through fs(), so one setting makes it bigger or
+# smaller. The window, buttons, tabs, header and menus keep their size (they use plain numbers).
 TEXT_SIZES = (("small", "Small", 0.9), ("default", "Default", 1.0), ("large", "Large", 1.15), ("larger", "Larger", 1.3))
 DEFAULT_TEXT_SIZE = "default"  # the normal size for the screen; Aa changes it
 TEXT = {"factor": 1.0}
@@ -924,39 +925,39 @@ def set_theme(root, mode):
     s.configure("CardIn.TFrame", background=C["card"])
     s.configure("TLabel", background=C["bg"], foreground=C["text"])
     s.configure("Card.TLabel", background=C["card"], foreground=C["text"])
-    s.configure("CardTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, fs(11), "bold"))
+    s.configure("CardTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, 11, "bold"))
     s.configure("CardHint.TLabel", background=C["card"], foreground=C["muted"], font=(F, fs(9)))
-    s.configure("Muted.TLabel", background=C["bg"], foreground=C["muted"], font=(F, fs(9)))
-    s.configure("Done.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, fs(9), "bold"))
-    s.configure("Title.TLabel", background=C["bg"], foreground=C["text"], font=(F, fs(18), "bold"))
-    s.configure("Sub.TLabel", background=C["bg"], foreground=C["muted"], font=(F, fs(10)))
-    s.configure("Section.TLabel", background=C["bg"], foreground=C["text"], font=(F, fs(13), "bold"))
+    s.configure("Muted.TLabel", background=C["bg"], foreground=C["muted"], font=(F, 9))
+    s.configure("Done.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, 9, "bold"))
+    s.configure("Title.TLabel", background=C["bg"], foreground=C["text"], font=(F, 18, "bold"))
+    s.configure("Sub.TLabel", background=C["bg"], foreground=C["muted"], font=(F, 10))
+    s.configure("Section.TLabel", background=C["bg"], foreground=C["text"], font=(F, 13, "bold"))
     s.configure("FolderBar.TLabel", background=C["card"], foreground=C["text"], font=(F, fs(10), "bold"), padding=(12, 6))
-    s.configure("Tagline.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, fs(9), "bold"))
-    s.configure("AboutTagline.TLabel", background=C["card"], foreground=C["accent2"], font=(F, fs(10), "bold"))
-    s.configure("Badge.TLabel", background=C["card"], foreground=C["on_accent"], font=(F, fs(9), "bold"), padding=(12, 4))
-    s.configure("Pill.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, fs(9), "bold"), padding=(12, 5))
+    s.configure("Tagline.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, 9, "bold"))
+    s.configure("AboutTagline.TLabel", background=C["card"], foreground=C["accent2"], font=(F, 10, "bold"))
+    s.configure("Badge.TLabel", background=C["card"], foreground=C["on_accent"], font=(F, 9, "bold"), padding=(12, 4))
+    s.configure("Pill.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, 9, "bold"), padding=(12, 5))
     s.configure("Summary.TLabel", background=C["bg"], foreground=C["muted"], font=(F, fs(10)))
     s.configure("Warn.TLabel", background=C["bg"], foreground=C["red"], font=(F, fs(10)))
-    s.configure("AboutTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, fs(20), "bold"))
-    s.configure("AboutBody.TLabel", background=C["card"], foreground=C["text"], font=(F, fs(10)))
-    s.configure("AboutFree.TLabel", background=C["card"], foreground=C["yellow"], font=(F, fs(10), "bold"))
-    s.configure("AboutLink.TLabel", background=C["card"], foreground=C["accent2"], font=(F, fs(10)))
-    s.configure("Update.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, fs(10)))
-    s.configure("UpdateHover.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, fs(10), "underline"))
-    s.configure("AboutLinkHover.TLabel", background=C["card"], foreground=C["accent2"], font=(F, fs(10), "underline"))
+    s.configure("AboutTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, 20, "bold"))
+    s.configure("AboutBody.TLabel", background=C["card"], foreground=C["text"], font=(F, 10))
+    s.configure("AboutFree.TLabel", background=C["card"], foreground=C["yellow"], font=(F, 10, "bold"))
+    s.configure("AboutLink.TLabel", background=C["card"], foreground=C["accent2"], font=(F, 10))
+    s.configure("Update.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, 10))
+    s.configure("UpdateHover.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, 10, "underline"))
+    s.configure("AboutLinkHover.TLabel", background=C["card"], foreground=C["accent2"], font=(F, 10, "underline"))
 
     # buttons (the rounded image draws the shape; background = whatever is behind the button)
     for style, behind, fg, font, pad in (
-            ("TButton", C["bg"], C["text"], (F, fs(10)), (14, 7)),
-            ("Accent.TButton", C["bg"], C["on_accent"], (F, fs(10), "bold"), (20, 8)),
-            ("Card.TButton", C["card"], C["text"], (F, fs(10)), (14, 7)),
-            ("CardAccent.TButton", C["card"], C["on_accent"], (F, fs(10), "bold"), (20, 8)),
-            ("Ghost.TButton", C["card"], C["muted"], (F, fs(10)), (10, 5)),
-            ("Tab.TButton", C["bg"], C["muted"], (F, fs(10), "bold"), (20, 7)),
-            ("Seg.TButton", C["bg"], C["muted"], (F, fs(9), "bold"), (12, 5)),
-            ("Tile.TButton", C["card"], C["text"], (F, fs(10)), (18, 12)),
-            ("TileOn.TButton", C["card"], C["on_accent"], (F, fs(10), "bold"), (18, 12))):
+            ("TButton", C["bg"], C["text"], (F, 10), (14, 7)),
+            ("Accent.TButton", C["bg"], C["on_accent"], (F, 10, "bold"), (20, 8)),
+            ("Card.TButton", C["card"], C["text"], (F, 10), (14, 7)),
+            ("CardAccent.TButton", C["card"], C["on_accent"], (F, 10, "bold"), (20, 8)),
+            ("Ghost.TButton", C["card"], C["muted"], (F, 10), (10, 5)),
+            ("Tab.TButton", C["bg"], C["muted"], (F, 10, "bold"), (20, 7)),
+            ("Seg.TButton", C["bg"], C["muted"], (F, 9, "bold"), (12, 5)),
+            ("Tile.TButton", C["card"], C["text"], (F, 10), (18, 12)),
+            ("TileOn.TButton", C["card"], C["on_accent"], (F, 10, "bold"), (18, 12))):
         s.configure(style, background=behind, foreground=fg, font=font, padding=pad,
                     borderwidth=0, focusthickness=0, relief="flat")
         s.map(style, background=[("active", behind), ("pressed", behind)])
@@ -1071,7 +1072,7 @@ class PopupMenu(tk.Toplevel):
             r = tk.Frame(box, bg=C["card"], cursor="" if muted else "hand2")
             r.pack(fill="x")
             lab = tk.Label(r, text=("   " if image else "") + text, anchor="w", bg=C["card"],
-                           fg=C["muted"] if muted else C["text"], font=(F, fs(10)), padx=10, pady=6,
+                           fg=C["muted"] if muted else C["text"], font=(F, 10), padx=10, pady=6,
                            image=image or "", compound="left")
             lab.pack(side="left", fill="x", expand=True)
             parts = [r, lab]
@@ -1082,7 +1083,7 @@ class PopupMenu(tk.Toplevel):
                 parts.append(tick)
                 clickable.append(tick)
             if on_delete:
-                x = tk.Label(r, text="✕", bg=C["card"], fg=C["muted"], font=(F, fs(9)), padx=10, cursor="hand2")
+                x = tk.Label(r, text="✕", bg=C["card"], fg=C["muted"], font=(F, 9), padx=10, cursor="hand2")
                 x.pack(side="right")
                 x.bind("<Enter>", lambda _e: x.configure(fg=C["red"]))
                 x.bind("<Leave>", lambda _e: x.configure(fg=C["muted"]))
@@ -1142,77 +1143,77 @@ class RuleBox:
     """Add prefix / Add suffix / Find & replace fields, inside a card."""
 
     def __init__(self, parent, title, on_change, hint=None, show_types=False, remember=False):
-        body = card(parent, title, hint)
-        self.body = body
-        self.outer = body.master  # the whole card, so the tab can move it between layouts
-        self.head_hint = body.master.winfo_children()[0].winfo_children()[-1] if hint else None
         self.remember = remember  # Rename Files remembers the last preset and boxes between runs
         # "Prefix by file type" only makes sense for files, so only the Rename Files tab shows it
         keys = RULE_KEYS if show_types else tuple(k for k in RULE_KEYS if k != "types")
         self.vars = {k: tk.StringVar() for k in keys}
-        self.fields = []  # (label, entry) for prefix, suffix, find, replace
-        for label, key in (("Add prefix", "pre"), ("Add suffix", "suf"), ("Find", "find"), ("Replace with", "repl")):
-            self.fields.append((ttk.Label(body, text=label, style="Card.TLabel"),
-                                ttk.Entry(body, textvariable=self.vars[key], width=26)))
-        self.types = None
-        if show_types:
-            self.types = (ttk.Label(body, text="Prefix by type", style="Card.TLabel"),
-                          ttk.Entry(body, textvariable=self.vars["types"]),
-                          ttk.Label(body, text="Example:  SM_ .fbx .obj, T_ .png .tga   Files that already start with the prefix are skipped.",
-                                    style="CardHint.TLabel"))
-        # in the Columns layout the card is narrow, so the header hint moves under the boxes and wraps
-        self.side_hint = ttk.Label(body, text=hint or "", style="CardHint.TLabel", wraplength=round(300 * TEXT["factor"]),
-                                   justify="left")
-        self.clear_btn = ttk.Button(body, text="Clear", width=6, style="Ghost.TButton", command=self.clear)
-        self.preset_btn = ttk.Button(body, text="Presets ▾", style="Ghost.TButton", command=self.show_presets)
-        self.layout(False)
+        # The card is built twice, once per layout, and both copies share the same boxes' text.
+        # Switching layout then only swaps which copy shows: nothing gets rebuilt or re-arranged.
+        self.cards = {}
+        for columns in (True, False):
+            self.cards[columns] = self.build(parent, title, hint, show_types, columns)
+        self.columns = False
         for v in self.vars.values():
             v.trace_add("write", lambda *_: on_change())
 
-    def layout(self, columns):
-        """Columns: one box per row, for the narrow card on the left. Stacked: two boxes per row (the long layout)."""
-        body = self.body
-        for w in body.grid_slaves():
-            w.grid_forget()
+    def build(self, parent, title, hint, show_types, columns):
+        """One copy of the card. Columns: one box per row, for the narrow card on the left.
+        Stacked: two boxes per row (the long layout)."""
+        # in the Columns layout the card is narrow, so the hint goes under the boxes and wraps
+        body = card(parent, title, None if columns else hint)
+        body.master.pack_forget()
+        fields = [(ttk.Label(body, text=label, style="Card.TLabel"),
+                   ttk.Entry(body, textvariable=self.vars[key], width=12 if columns else 26))
+                  for label, key in (("Add prefix", "pre"), ("Add suffix", "suf"), ("Find", "find"), ("Replace with", "repl"))]
+        clear_btn = ttk.Button(body, text="Clear", width=6, style="Ghost.TButton", command=self.clear)
+        preset_btn = ttk.Button(body, text="Presets ▾", style="Ghost.TButton", command=self.show_presets)
+        example_text = "Example:  SM_ .fbx .obj, T_ .png .tga   Files that already start with the prefix are skipped."
         if columns:
-            self.preset_btn.grid(row=0, column=0, sticky="w", pady=(0, 6))
-            self.clear_btn.grid(row=0, column=1, sticky="e", pady=(0, 6))
-            for r, (label, entry) in enumerate(self.fields, start=1):
-                label.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
-                entry.configure(width=12)
-                entry.grid(row=r, column=1, sticky="we", pady=4)
-            r = len(self.fields) + 1
-            if self.types:
-                label, entry, example = self.types
+            preset_btn.grid(row=0, column=0, sticky="w", pady=(0, 6))
+            clear_btn.grid(row=0, column=1, sticky="e", pady=(0, 6))
+            for r, (label, entry) in enumerate(fields, start=1):
                 label.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
                 entry.grid(row=r, column=1, sticky="we", pady=4)
-                example.configure(text="Example:  SM_ .fbx .obj, T_ .png .tga\nFiles that already start with the prefix are skipped.",
-                                  justify="left")
-                example.grid(row=r + 1, column=0, columnspan=2, sticky="w", pady=(2, 0))
+            r = len(fields) + 1
+            if show_types:
+                ttk.Label(body, text="Prefix by type", style="Card.TLabel").grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
+                ttk.Entry(body, textvariable=self.vars["types"]).grid(row=r, column=1, sticky="we", pady=4)
+                ttk.Label(body, text=example_text, style="CardHint.TLabel", justify="left", wraplength=300).grid(
+                    row=r + 1, column=0, columnspan=2, sticky="w", pady=(2, 0))
                 r += 2
-            if self.head_hint:
-                self.head_hint.pack_forget()
-                self.side_hint.grid(row=r, column=0, columnspan=2, sticky="w", pady=(8, 0))
+            if hint:
+                ttk.Label(body, text=hint, style="CardHint.TLabel", wraplength=300, justify="left").grid(
+                    row=r, column=0, columnspan=2, sticky="w", pady=(8, 0))
             weights = {1: 1}
         else:
-            for i, (label, entry) in enumerate(self.fields):
+            for i, (label, entry) in enumerate(fields):
                 r, c = divmod(i, 2)
                 label.grid(row=r, column=c * 2, sticky="w", padx=(0 if c == 0 else 18, 8), pady=4)
-                entry.configure(width=26)
                 entry.grid(row=r, column=c * 2 + 1, sticky="we", pady=4)
-            if self.types:
-                label, entry, example = self.types
-                label.grid(row=2, column=0, sticky="w", padx=(0, 8), pady=4)
-                entry.grid(row=2, column=1, columnspan=3, sticky="we", pady=4)
-                example.configure(text="Example:  SM_ .fbx .obj, T_ .png .tga   Files that already start with the prefix are skipped.")
-                example.grid(row=3, column=1, columnspan=3, sticky="w")
-            if self.head_hint:
-                self.head_hint.pack(side="left", padx=10)
-            self.clear_btn.grid(row=0, column=4, padx=(12, 0))
-            self.preset_btn.grid(row=1, column=4, padx=(12, 0))
+            if show_types:
+                ttk.Label(body, text="Prefix by type", style="Card.TLabel").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=4)
+                ttk.Entry(body, textvariable=self.vars["types"]).grid(row=2, column=1, columnspan=3, sticky="we", pady=4)
+                ttk.Label(body, text=example_text, style="CardHint.TLabel", justify="left", wraplength=560).grid(
+                    row=3, column=1, columnspan=3, sticky="w")
+            clear_btn.grid(row=0, column=4, padx=(12, 0))
+            preset_btn.grid(row=1, column=4, padx=(12, 0))
             weights = {1: 1, 3: 1}
         for c in range(5):
             body.columnconfigure(c, weight=weights.get(c, 0))
+        return {"outer": body.master, "body": body, "preset_btn": preset_btn, "clear_btn": clear_btn,
+                "entries": [e for _l, e in fields]}
+
+    def layout(self, columns):
+        self.columns = columns
+
+    @property
+    def outer(self):
+        """The card for the current layout."""
+        return self.cards[self.columns]["outer"]
+
+    @property
+    def preset_btn(self):
+        return self.cards[self.columns]["preset_btn"]
 
     def get(self):
         return {k: v.get() for k, v in self.vars.items()}
@@ -1409,11 +1410,11 @@ class WorkflowDialog(tk.Toplevel):
         F = app.F
         body = tk.Frame(self, bg=C["card"], padx=28, pady=24)
         body.pack(fill="both", expand=True)
-        tk.Label(body, text="Choose your Workflow", bg=C["card"], fg=C["text"], font=(F, fs(16), "bold"),
+        tk.Label(body, text="Choose your Workflow", bg=C["card"], fg=C["text"], font=(F, 16, "bold"),
                  anchor="w").pack(fill="x")
         tk.Label(body, text="Pick what you work on and tidy starts with suggestions that fit. Nothing is locked: "
                             "switch any time with the Workflow button at the top.",
-                 bg=C["card"], fg=C["muted"], font=(F, fs(10)), anchor="w", justify="left", wraplength=620
+                 bg=C["card"], fg=C["muted"], font=(F, 10), anchor="w", justify="left", wraplength=620
                  ).pack(fill="x", pady=(4, 14))
         # an even grid, two per row, in the order of WORKFLOWS. Tiles are tidy's own rounded buttons:
         # the chosen one turns blue like the selected tab. With an odd number, the first one (General)
@@ -1510,7 +1511,7 @@ class UpdateDialog(tk.Toplevel):
         how = ("tidy downloads it, swaps it in for this copy and restarts." if one_click
                else f"Download {what}, then open it to replace this copy.")
         self.info = ttk.Label(body, text=how + " Your presets and settings stay as they are.",
-                              style="AboutBody.TLabel", wraplength=round(400 * TEXT["factor"]), justify="left")
+                              style="AboutBody.TLabel", wraplength=400, justify="left")
         self.info.pack(anchor="w", pady=(16, 0))
         link = ttk.Label(body, text="See what's new", style="AboutLink.TLabel", cursor="hand2")
         link.pack(anchor="w", pady=(10, 0))
@@ -1828,7 +1829,7 @@ class Tab(ttk.Frame):
         self.missing_btn = ttk.Button(bottom, text="Remove missing", command=self.remove_missing)
         # holders for the Columns layout. Made before the cards so the cards draw on top of them.
         self.cols = ttk.Frame(self)
-        self.side = ttk.Frame(self, width=round(360 * TEXT["factor"]))
+        self.side = ttk.Frame(self, width=360)
         self.side.pack_propagate(False)
         self.top = []  # rows that always go full width at the top (like Select Files)
         self.build()
@@ -1838,26 +1839,30 @@ class Tab(ttk.Frame):
 
     # ---- layout: Columns (rules left, list right) or Stacked (everything top to bottom)
     def arrange(self, layout):
+        """Swap layouts. Both copies of the rules card are already built, so this only moves
+        two cards: no rebuilding, so the page doesn't redraw piece by piece."""
         columns = layout == "columns"
         if columns == self.columns:
             return
-        self.columns = columns
-        for w in (self.rules.outer, self.main, self.side, self.cols):
-            w.pack_forget()
-        if not self.top[0].winfo_manager():  # the full-width rows at the top stay put once packed
+        if self.columns is None:  # first time: the full-width rows at the top go in once and stay put
             for w in self.top:
                 w.pack(in_=self, fill="x", pady=(0, 10))
-        self.rules.layout(columns)
-        if columns:
-            self.cols.pack(fill="both", expand=True)
+            # the Columns holders and the narrow rules card go in once, and stay inside their holders
             self.side.pack(in_=self.cols, side="left", fill="y", padx=(0, 10))
-            self.rules.outer.pack(in_=self.side, fill="x")
-            self.main.pack(in_=self.cols, side="left", fill="both", expand=True, pady=(0, 10))
+            self.rules.cards[True]["outer"].pack(in_=self.side, fill="x")
             self.side.lift()
-            self.rules.outer.lift()
+            self.rules.cards[True]["outer"].lift()
             self.main.lift()
+        self.columns = columns
+        self.rules.layout(columns)
+        self.main.pack_forget()
+        if columns:
+            self.rules.cards[False]["outer"].pack_forget()
+            self.cols.pack(fill="both", expand=True)
+            self.main.pack(in_=self.cols, side="left", fill="both", expand=True, pady=(0, 10))
         else:
-            self.rules.outer.pack(in_=self, fill="x", pady=(0, 10))
+            self.cols.pack_forget()
+            self.rules.cards[False]["outer"].pack(in_=self, fill="x", pady=(0, 10))
             self.main.pack(in_=self, fill="both", expand=True, pady=(0, 10))
         if self.head_hint:  # the long hint doesn't fit next to the title in the narrower list
             self.head_hint.config(text=self.short_hint if columns else self.long_hint)
@@ -2692,15 +2697,11 @@ class App(tk.Tk):
         self.theme_btn.configure(image=self.round_imgs["ico_" + self.view])
 
     def fit_window_to_text(self, first=False):
-        """Bigger text needs a wider window, or the buttons in the top rows get squeezed."""
-        f = max(1.0, TEXT["factor"])
+        """The window's starting size (the same at every text size; only the text grows)."""
         sw, sh = self.winfo_screenwidth() - 40, self.winfo_screenheight() - 90
-        min_w, min_h = min(round(860 * f), sw), min(680, sh)
-        self.minsize(min_w, min_h)
+        self.minsize(min(860, sw), min(680, sh))
         if first:
-            self.geometry(f"{min(round(1000 * f), sw)}x{min(round(900 * min(f, 1.1)), sh)}")
-        elif self.winfo_width() < min(round(1000 * f), sw):
-            self.geometry(f"{min(round(1000 * f), sw)}x{max(self.winfo_height(), min_h)}")
+            self.geometry(f"{min(1000, sw)}x{min(900, sh)}")
 
     def show_text_menu(self):
         items = [("TEXT SIZE", None, None)]
@@ -2724,11 +2725,8 @@ class App(tk.Tk):
                 tkfont.nametofont(name).configure(size=fs(10))
             except tk.TclError:
                 pass
-        set_theme(self, self.mode)  # every style picks up the new font sizes
-        self.fit_window_to_text()
+        set_theme(self, self.mode)  # the text styles pick up the new size; the window and buttons stay as they are
         for t in self.tabs:
-            t.side.configure(width=round(360 * TEXT["factor"]))
-            t.rules.side_hint.configure(wraplength=round(300 * TEXT["factor"]))
             t.refresh()
         self.status.config(text=f"Text size: {dict((k, l) for k, l, _f in TEXT_SIZES)[key]}", style="Muted.TLabel")
 
