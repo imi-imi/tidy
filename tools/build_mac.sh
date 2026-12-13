@@ -20,14 +20,14 @@ PY
 
 # universal2 = one app that runs on both Apple Silicon (M1 and newer) and older Intel Macs,
 # when this Python supports it. Otherwise it's built for this Mac's own chip.
-ARCH="$("$PY" -c 'import sysconfig; print("universal2" if "universal2" in sysconfig.get_platform() else "")')"
-ARCH_FLAG=()
-if [ -n "$ARCH" ]; then ARCH_FLAG=(--target-arch universal2); fi
+PLATFORM="$("$PY" -c 'import sysconfig; print(sysconfig.get_platform())')"
+ARCH_FLAG=""
+case "$PLATFORM" in *universal2*) ARCH_FLAG="--target-arch universal2" ;; esac
 
-echo "== Building tidy.app ${ARCH:-(this Mac's chip only)}"
+echo "== Building tidy.app ($PLATFORM $ARCH_FLAG)"
 rm -rf build dist
 "$PY" -m PyInstaller --windowed --clean --noconfirm --name tidy --icon build_icon.icns \
-    --osx-bundle-identifier io.github.imi-imi.tidy "${ARCH_FLAG[@]}" \
+    --osx-bundle-identifier io.github.imi-imi.tidy $ARCH_FLAG \
     --collect-all tkinterdnd2 --hidden-import certifi tidy.py
 
 # version number and dark-mode support in the app's Info.plist
