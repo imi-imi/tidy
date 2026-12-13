@@ -3,6 +3,7 @@
 Run from the repo folder:  python -m unittest discover tests
 No installs needed. GitHub runs these on every pull request.
 """
+import json
 import os
 import shutil
 import sys
@@ -257,6 +258,76 @@ class PresetTests(unittest.TestCase):
         finally:
             tidy.settings_path = old
             shutil.rmtree(d, ignore_errors=True)
+
+
+class SettingsFileTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.old = tidy.settings_path
+        self.path = os.path.join(self.dir, "tidy", "settings.json")
+        tidy.settings_path = lambda: self.path
+
+    def tearDown(self):
+        tidy.settings_path = self.old
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_two_windows_keep_each_others_presets(self):
+        a, b = tidy.load_settings(), tidy.load_settings()  # two tidy windows open
+        tidy.update_settings(a, lambda s: tidy.save_preset(s, "From A", rules(pre="A_")))
+        tidy.update_settings(b, lambda s: tidy.save_preset(s, "From B", rules(pre="B_")))
+        tidy.update_settings(a, lambda s: s.update(view="dark"))  # A closes later
+        self.assertEqual(tidy.preset_names(tidy.load_settings()), ["From A", "From B"])
+
+    def test_damaged_file_falls_back_to_backup(self):
+        s = {}
+        tidy.update_settings(s, lambda d: tidy.save_preset(d, "Keep me", rules(pre="K_")))
+        tidy.update_settings(s, lambda d: d.update(view="light"))  # second save makes the backup
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write('{"presets": [')  # half-written file
+        self.assertEqual(tidy.preset_names(tidy.load_settings()), ["Keep me"])
+        self.assertTrue(os.path.exists(os.path.join(os.path.dirname(self.path), "settings.damaged.json")))
+
+    def test_bad_presets_are_skipped(self):
+        os.makedirs(os.path.dirname(self.path))
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({"presets": [{"rules": {}}, "junk", {"name": "Good", "rules": {}}]}, f)
+        self.assertEqual(tidy.preset_names(tidy.load_settings()), ["Good"])
+
+
+class UndoHelperTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_undo_never_moves_into_a_new_folder_with_the_old_name(self):
+        old, new = os.path.join(self.dir, "Props"), os.path.join(self.dir, "Props_old")
+        os.mkdir(new)
+        os.mkdir(old)  # a new folder took the old name after the rename
+        with self.assertRaises(FileExistsError):
+            tidy.move_back(new, old)
+        self.assertEqual(os.listdir(old), [])
+        self.assertTrue(os.path.isdir(new))
+
+    def test_case_only_rename_puts_name_back_if_it_fails(self):
+        src = os.path.join(self.dir, "barrel.fbx")
+        open(src, "w").close()
+        real = os.rename
+        calls = []
+
+        def flaky(a, b):
+            calls.append(b)
+            if len(calls) == 2:
+                raise PermissionError("file is open")
+            real(a, b)
+        tidy.os.rename = flaky
+        try:
+            with self.assertRaises(PermissionError):
+                tidy.rename_case_only(src, os.path.join(self.dir, "Barrel.fbx"))
+        finally:
+            tidy.os.rename = real
+        self.assertEqual(os.listdir(self.dir), ["barrel.fbx"])
 
 
 class VersionTests(unittest.TestCase):
