@@ -1224,9 +1224,11 @@ def files_in_folder(folder, recursive=False):
 
 
 def enable_drop(widget, on_drop):
-    """Windows only: let files and folders be dragged onto the window from File Explorer.
-    on_drop gets the list of dropped paths. Uses the plain Windows API, so nothing extra to install.
-    Returns True if drag and drop is on."""
+    """Let files and folders be dragged onto the window from File Explorer or Finder.
+    on_drop gets the list of dropped paths. Windows uses the plain Windows API (nothing extra to install);
+    the Mac app uses tkinterdnd2, which the Mac build bundles. Returns True if drag and drop is on."""
+    if IS_MAC:
+        return enable_drop_mac(widget, on_drop)
     if os.name != "nt":
         return False
     try:
@@ -1269,6 +1271,34 @@ def enable_drop(widget, on_drop):
         old = user32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, ctypes.cast(widget._drop_proc, ctypes.c_void_p))
         shell32.DragAcceptFiles(hwnd, True)
         poll()
+        return True
+    except Exception:
+        return False  # drag and drop is a convenience: the buttons still work
+
+
+def enable_drop_mac(widget, on_drop):
+    """Mac: accept files dropped from Finder anywhere on the window, using tkinterdnd2 if it's there."""
+    try:
+        from tkinterdnd2 import TkinterDnD, DND_FILES
+        TkinterDnD._require(widget)
+
+        def dropped(e):
+            paths = list(widget.tk.splitlist(e.data))
+            if paths:
+                widget.after_idle(on_drop, paths)
+            return e.action
+
+        def register(w):  # Tk only sends a drop to the exact widget under the pointer
+            try:
+                w.drop_target_register(DND_FILES)
+                w.dnd_bind("<<Drop>>", dropped)
+            except Exception:
+                pass
+            for child in w.winfo_children():
+                if not isinstance(child, tk.Toplevel):
+                    register(child)
+
+        register(widget)
         return True
     except Exception:
         return False  # drag and drop is a convenience: the buttons still work
@@ -1893,6 +1923,8 @@ class App(tk.Tk):
                 self.status.config(text=f'Restored your last setup: preset "{preset}"' if preset
                                    else "Restored your last Rename boxes", style="Muted.TLabel")
         self.protocol("WM_DELETE_WINDOW", self.on_close)
+        if IS_MAC:  # the "About tidy" item in the Mac menu bar opens tidy's own About window
+            self.createcommand("tkAboutDialog", lambda: AboutDialog(self))
 
     def remember_setup(self, preset_name):
         """Remember which preset was just loaded (or None) and what the Rename Files boxes hold."""

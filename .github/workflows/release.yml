@@ -1,7 +1,7 @@
-# Builds tidy.exe on Windows and publishes it as a GitHub Release.
+# Builds tidy.exe (Windows) and tidy.dmg (Mac) and publishes them as a GitHub Release.
 # A new release is made whenever the number in VERSION changes on main
-# (or by hand: Actions tab > "Build tidy.exe" > Run workflow).
-name: Build tidy.exe
+# (or by hand: Actions tab > "Build tidy" > Run workflow).
+name: Build tidy
 
 on:
   push:
@@ -26,8 +26,27 @@ jobs:
       - name: Run the tests
         run: python -m unittest discover tests -v
 
-  build:
+  build-mac:
     needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the app and the dmg
+        run: bash tools/build_mac.sh
+
+      - name: Keep a copy on the run page
+        uses: actions/upload-artifact@v4
+        with:
+          name: tidy-dmg
+          path: dist/tidy.dmg
+
+  build:
+    needs: [test, build-mac]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +67,12 @@ jobs:
           name: tidy-exe
           path: dist/tidy.exe
 
+      - name: Get the Mac dmg
+        uses: actions/download-artifact@v4
+        with:
+          name: tidy-dmg
+          path: dist
+
       - name: Publish the release
         shell: bash
         env:
@@ -55,8 +80,8 @@ jobs:
         run: |
           TAG="v$(tr -d ' \r\n' < VERSION)"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists, replacing its tidy.exe"
-            gh release upload "$TAG" dist/tidy.exe --clobber
+            echo "Release $TAG already exists, replacing its tidy.exe and tidy.dmg"
+            gh release upload "$TAG" dist/tidy.exe dist/tidy.dmg --clobber
           else
-            gh release create "$TAG" dist/tidy.exe --target "$GITHUB_SHA" --title "tidy $TAG" --generate-notes --latest --notes "[Code signing policy](https://github.com/imi-imi/tidy/blob/main/CODE_SIGNING_POLICY.md)"
+            gh release create "$TAG" dist/tidy.exe dist/tidy.dmg --target "$GITHUB_SHA" --title "tidy $TAG" --generate-notes --latest --notes "[Code signing policy](https://github.com/imi-imi/tidy/blob/main/CODE_SIGNING_POLICY.md)"
           fi
