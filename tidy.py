@@ -67,9 +67,14 @@ def fetch_latest(timeout=5):
         return None
 
 
+def update_file():
+    """The file a new version comes in, for this computer: tidy.exe on Windows, tidy.dmg on a Mac."""
+    return "tidy.dmg" if IS_MAC else "tidy.exe" if os.name == "nt" else None
+
+
 def download_url(version, page_url):
-    """The direct download for this computer (tidy.exe on Windows, tidy.dmg on a Mac), or the release page."""
-    name = "tidy.dmg" if IS_MAC else "tidy.exe" if os.name == "nt" else None
+    """The direct download for this computer, or the release page if there's no file for it."""
+    name = update_file()
     return f"{REPO_URL}/releases/download/v{version}/{name}" if name else page_url
 
 
@@ -1289,10 +1294,15 @@ class UpdateDialog(tk.Toplevel):
         super().__init__(app)
         self.app, self.version = app, version
         self.title("Update tidy")
-        self.configure(bg=C["card"])
+        # an accent outline and a "New version" band so the window stands out from the app behind it
+        self.configure(bg=C["accent"], padx=2, pady=2)
         self.resizable(False, False)
         self.transient(app)
-        body = ttk.Frame(self, style="CardIn.TFrame", padding=(28, 24))
+        band = tk.Frame(self, bg=C["accent"])
+        band.pack(fill="x")
+        tk.Label(band, text="⬆   NEW VERSION AVAILABLE", bg=C["accent"], fg=C["on_accent"],
+                 font=(app.F, fs(9), "bold"), anchor="w", padx=26, pady=7).pack(fill="x")
+        body = ttk.Frame(self, style="CardIn.TFrame", padding=(28, 22))
         body.pack(fill="both", expand=True)
         top = ttk.Frame(body, style="CardIn.TFrame")
         top.pack(fill="x")
@@ -1301,7 +1311,7 @@ class UpdateDialog(tk.Toplevel):
         names.pack(side="left", padx=14)
         ttk.Label(names, text=f"tidy {version} is out", style="AboutTitle.TLabel").pack(anchor="w")
         ttk.Label(names, text=f"You have {APP_VERSION}", style="CardHint.TLabel").pack(anchor="w")
-        what = "tidy.dmg" if IS_MAC else "tidy.exe" if os.name == "nt" else "the new version"
+        what = update_file() or "the new version"
         ttk.Label(body, text=f"Download {what}, then open it to replace this copy. Your presets and settings stay as they are.",
                   style="AboutBody.TLabel", wraplength=round(400 * TEXT["factor"]), justify="left").pack(anchor="w", pady=(16, 0))
         link = ttk.Label(body, text="See what's new", style="AboutLink.TLabel", cursor="hand2")
@@ -1320,6 +1330,9 @@ class UpdateDialog(tk.Toplevel):
         x = app.winfo_rootx() + (app.winfo_width() - self.winfo_width()) // 2
         y = app.winfo_rooty() + (app.winfo_height() - self.winfo_height()) // 3
         self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        round_corners(self)  # Windows 11's soft corners and drop shadow
+        self.lift()
+        self.focus_force()
         self.grab_set()
 
     def download(self, url):
