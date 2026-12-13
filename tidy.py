@@ -29,7 +29,7 @@ IS_MAC = sys.platform == "darwin"
 
 # Text size: every font size goes through fs(), so one setting makes all text bigger or smaller.
 TEXT_SIZES = (("small", "Small", 0.9), ("default", "Default", 1.0), ("large", "Large", 1.15), ("larger", "Larger", 1.3))
-DEFAULT_TEXT_SIZE = "large" if IS_MAC else "default"  # Mac text reads small on Retina screens
+DEFAULT_TEXT_SIZE = "default"  # the normal size for the screen; Aa changes it
 TEXT = {"factor": 1.0}
 
 
