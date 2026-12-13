@@ -5,8 +5,11 @@
 **Made for Creatives.** Bulk rename files and folders, and sort files into folders by name.
 
 [![Download tidy.exe for Windows](https://img.shields.io/badge/Download-tidy.exe%20for%20Windows-2563eb?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)
+[![Download tidy.dmg for Mac](https://img.shields.io/badge/Download-tidy.dmg%20for%20Mac-2563eb?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.dmg)
 
-No install needed: download it and double-click. If Windows warns you the first time, click **More info > Run anyway**. Mac version coming soon.
+**Windows:** download and double-click. If Windows warns you the first time, click **More info > Run anyway**.
+
+**Mac:** open the dmg and drag tidy into Applications. The first time, your Mac blocks it because tidy isn't registered with Apple; [here's how to open it](docs/GUIDE.md#mac).
 
 | Light | Deep Slate | Dark |
 |---|---|---|
