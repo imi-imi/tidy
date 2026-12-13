@@ -706,6 +706,9 @@ def setup_theme(root):
         ("Entry.padding", {"sticky": "nsew", "children": [("Entry.textarea", {"sticky": "nsew"})]})]})])
 
     el("Round.pill", "pill", border=11)
+    # a small rounded accent label on a card (same piece as accent buttons), like "New version"
+    s.layout("Badge.TLabel", [("Round.acc_cd", {"sticky": "nsew", "children": [
+        ("Label.padding", {"sticky": "nsew", "children": [("Label.label", {"sticky": "nsew"})]})]})])
     # the folder bar under a list: a rounded field-colored strip (same piece as buttons on a card)
     s.layout("FolderBar.TLabel", [("Round.btn_cd", {"sticky": "nsew", "children": [
         ("Label.padding", {"sticky": "nsew", "children": [("Label.label", {"sticky": "nsew"})]})]})])
@@ -760,6 +763,7 @@ def set_theme(root, mode):
     s.configure("FolderBar.TLabel", background=C["card"], foreground=C["text"], font=(F, fs(10), "bold"), padding=(12, 6))
     s.configure("Tagline.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, fs(9), "bold"))
     s.configure("AboutTagline.TLabel", background=C["card"], foreground=C["accent2"], font=(F, fs(10), "bold"))
+    s.configure("Badge.TLabel", background=C["card"], foreground=C["on_accent"], font=(F, fs(9), "bold"), padding=(12, 4))
     s.configure("Pill.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, fs(9), "bold"), padding=(12, 5))
     s.configure("Summary.TLabel", background=C["bg"], foreground=C["muted"], font=(F, fs(10)))
     s.configure("Warn.TLabel", background=C["bg"], foreground=C["red"], font=(F, fs(10)))
@@ -1288,24 +1292,40 @@ class WorkflowDialog(tk.Toplevel):
 
 
 class UpdateDialog(tk.Toplevel):
-    """'A new tidy is out' prompt, styled like About. Download opens the right file for this computer."""
+    """'A new tidy is out' prompt in tidy's own rounded style (no system title bar), over a dimmed window.
+    Download opens the right file for this computer: tidy.exe on Windows, tidy.dmg on a Mac."""
 
     def __init__(self, app, version, page_url):
         super().__init__(app)
         self.app, self.version = app, version
-        self.title("Update tidy")
-        # an accent outline and a "New version" band so the window stands out from the app behind it
-        self.configure(bg=C["accent"], padx=2, pady=2)
-        self.resizable(False, False)
-        self.transient(app)
-        band = tk.Frame(self, bg=C["accent"])
-        band.pack(fill="x")
-        tk.Label(band, text="⬆   NEW VERSION AVAILABLE", bg=C["accent"], fg=C["on_accent"],
-                 font=(app.F, fs(9), "bold"), anchor="w", padx=26, pady=7).pack(fill="x")
-        body = ttk.Frame(self, style="CardIn.TFrame", padding=(28, 22))
+        self.withdraw()
+        # a dark see-through layer over the app, so the prompt clearly sits on top of it
+        self.scrim = tk.Toplevel(app)
+        self.scrim.overrideredirect(True)
+        self.scrim.configure(bg="#000000")
+        try:
+            self.scrim.attributes("-alpha", 0.45)
+        except tk.TclError:
+            pass
+        self.scrim.bind("<Button-1>", lambda _e: self.close())
+        self.overrideredirect(True)
+        key = key_color(C["bg"])
+        self.configure(bg=key)
+        try:  # see-through corners around the rounded panel, like tidy's menus
+            if os.name == "nt":
+                self.wm_attributes("-transparentcolor", key)
+            elif IS_MAC:
+                self.wm_attributes("-transparent", True)
+                self.configure(bg="systemTransparent")
+        except tk.TclError:
+            pass
+        panel = ttk.Frame(self, style="Popup.TFrame", padding=7)
+        panel.pack(fill="both", expand=True)
+        body = ttk.Frame(panel, style="CardIn.TFrame", padding=(24, 20))
         body.pack(fill="both", expand=True)
+        ttk.Label(body, text="⬆  New version", style="Badge.TLabel").pack(anchor="w")
         top = ttk.Frame(body, style="CardIn.TFrame")
-        top.pack(fill="x")
+        top.pack(fill="x", pady=(14, 0))
         ttk.Label(top, image=app.logo_imgs["64"], style="Card.TLabel").pack(side="left")
         names = ttk.Frame(top, style="CardIn.TFrame")
         names.pack(side="left", padx=14)
@@ -1324,26 +1344,46 @@ class UpdateDialog(tk.Toplevel):
         ttk.Button(btns, text="Skip this version", style="Ghost.TButton", command=self.skip).pack(side="left")
         ttk.Button(btns, text="Download update", style="CardAccent.TButton",
                    command=lambda: self.download(download_url(version, page_url))).pack(side="right")
-        ttk.Button(btns, text="Later", style="Card.TButton", command=self.destroy).pack(side="right", padx=(0, 8))
-        self.bind("<Escape>", lambda _e: self.destroy())
-        self.update_idletasks()
-        x = app.winfo_rootx() + (app.winfo_width() - self.winfo_width()) // 2
-        y = app.winfo_rooty() + (app.winfo_height() - self.winfo_height()) // 3
-        self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        ttk.Button(btns, text="Later", style="Card.TButton", command=self.close).pack(side="right", padx=(0, 8))
+        self.bind("<Escape>", lambda _e: self.close())
+        self._follow = app.bind("<Configure>", lambda _e: self.place_over_app(), add="+")
+        self.place_over_app()
+        self.scrim.deiconify()
+        self.deiconify()
         round_corners(self)  # Windows 11's soft corners and drop shadow
         self.lift()
         self.focus_force()
         self.grab_set()
 
+    def place_over_app(self):
+        """Keep the dim layer over the app window and the prompt in its middle (also if the app moves)."""
+        app = self.app
+        x, y, w, h = app.winfo_rootx(), app.winfo_rooty(), app.winfo_width(), app.winfo_height()
+        self.scrim.geometry(f"{w}x{h}+{x}+{y}")
+        self.update_idletasks()
+        pw, ph = self.winfo_reqwidth(), self.winfo_reqheight()
+        self.geometry(f"{pw}x{ph}+{x + (w - pw) // 2}+{y + max(0, (h - ph) // 3)}")
+        self.scrim.lift()
+        self.lift()
+
+    def close(self):
+        try:
+            self.app.unbind("<Configure>", self._follow)
+            self.grab_release()
+        except tk.TclError:
+            pass
+        self.scrim.destroy()
+        self.destroy()
+
     def download(self, url):
         webbrowser.open(url)
         self.app.status.config(text=f"Downloading tidy {self.version}. Open it when it's done to update.", style="Muted.TLabel")
-        self.destroy()
+        self.close()
 
     def skip(self):
         """Don't ask again for this version (the small link at the bottom right still shows)."""
         update_settings(self.app.settings, lambda s: s.update(skipped_version=self.version))
-        self.destroy()
+        self.close()
 
 
 class AboutDialog(tk.Toplevel):
