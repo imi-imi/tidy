@@ -1,0 +1,154 @@
+# tidy guide
+
+Everything tidy can do, in one place. For the short version, see the [main page](../README.md).
+
+**Contents**
+- [Install](#install)
+- [Home and layout](#home-and-layout)
+- [Rename Files](#rename-files)
+- [Rename Folders](#rename-folders)
+- [Create Folders](#create-folders)
+- [Workflows](#workflows)
+- [Presets](#presets)
+- [Everything else](#everything-else)
+- [For developers](#for-developers)
+
+## Install
+
+### Windows
+
+1. **[Download tidy.exe](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)**. All versions are on the [Releases page](https://github.com/imi-imi/tidy/releases).
+2. Double-click it. No install and no Python needed.
+
+Windows may show "Windows protected your PC" the first time, because the exe isn't signed. Click **More info > Run anyway**.
+
+### Mac
+
+1. **[Download tidy.dmg](https://github.com/imi-imi/tidy/releases/latest/download/tidy.dmg)** (Apple Silicon and Intel, macOS 11 or newer).
+2. Open it and drag **tidy** onto the **Applications** folder.
+
+The first time you open it, your Mac says it can't check tidy for malware, because tidy isn't registered with Apple (that costs $99 a year). To open it anyway:
+
+1. Open tidy once and click **Done** (or **OK**) on the warning.
+2. Open **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to "tidy was blocked".
+3. Confirm with your password. After that, tidy opens normally.
+
+On macOS 14 or older you can instead right-click tidy in Applications, choose **Open**, then **Open** again.
+
+## Home and layout
+
+- tidy opens on **Home**: pick Rename Files, Rename Folders or Create Folders, or drop files or a project folder and tidy asks which one to use. The **Home** tab, first in the row of tabs, goes back.
+- The **Layout** switch at the right of the tabs picks **Columns** (rename boxes on the left, the list on the right) or **Stacked** (everything top to bottom). tidy remembers your choice. Create Folders keeps its own layout either way.
+- The bar under each list shows which folder the files are in, with an **Open** button. The Location column only shows when the files come from more than one folder.
+
+## Rename Files
+
+- **Prefix and suffix:** add text to the start or end of every name. Suffixes go before the extension: `Barrel` + `_LOD0` = `Barrel_LOD0.fbx`.
+- **Find and replace:** change text anywhere in the name.
+- **Prefix by type:** a different prefix per file type, like `SM_ .fbx .obj, T_ .png .tga`. Files that already have it are skipped.
+- **`{date}`** in any box becomes the file's date, like `2026-03-14`.
+- **Frame numbers** in image sequences stay at the end: `plate.1001.exr` + `_v001` = `plate_v001.1001.exr`.
+- **Live preview:** changes show in green before anything is touched.
+- **Name clash warning:** if a new name is already taken, the preview shows it in yellow with the real name it will get (like `Barrel (1).fbx`).
+- **Safe names:** characters Windows doesn't allow (like `: ? * /`) become `_`, so a rename never fails halfway.
+
+## Rename Folders
+
+- The same rename tools, for folders that already exist.
+- Add one folder at a time, or every folder inside a parent folder.
+
+## Create Folders
+
+Sort loose files into folders based on their names.
+
+- **By name:** files with similar names go together. `SM_Barrel_01.fbx` and `T_Barrel_Normal.png` both go into `Barrel/`.
+- **By prefix:** or group by prefixes you type in.
+- **Ignore prefixes** like `SM_`, `T_`, `M_` when comparing names (the 3D Art Workflow fills these in, and you can edit them).
+- **Move or copy** the files, choose where the new folders go, and rename the folders as they're made.
+
+## Workflows
+
+A Workflow sets tidy up for a kind of work. The first time tidy opens it asks **Choose your Workflow**:
+
+| Workflow | Good for |
+|---|---|
+| General | Everyday files. Starts with empty boxes |
+| 3D Art | Game and 3D assets: meshes, textures, materials |
+| Photography | Camera photos and raw files |
+| Audio & SFX | Sound effects and sound libraries |
+| Video & VFX | Shots, plates, comps and renders |
+
+- A Workflow fills in starting suggestions. Nothing is locked: change any box.
+- Switch Workflow any time with the button at the top right. Switching loads that Workflow's starter preset into the Rename Files boxes (General empties them).
+- tidy remembers your last Workflow, the last preset you loaded and what's in the Rename Files boxes, and puts them back next time it opens.
+
+## Presets
+
+A preset is a saved rename setup you can load again on any tab.
+
+### Starter presets
+
+Each Workflow (except General) comes with one built-in starter, based on the most widely used naming in that field:
+
+- **3D Art:** type prefixes. `Barrel.fbx` → `SM_Barrel.fbx`, `Barrel_Normal.png` → `T_Barrel_Normal.png`
+- **Photography:** date first. `IMG_0042.CR3` → `2026-03-14_0042.CR3`, and Create Folders makes a folder per day
+- **Audio & SFX:** UCS style (Universal Category System, the sound library standard). Adds your `_CreatorID_SourceID` to the end
+- **Video & VFX:** show, scene, shot and version. Adds `_v001`, and Create Folders makes a folder per shot (`AGM_067_0010_comp_v001.nk` goes into `AGM_067_0010`)
+
+### Your own presets
+
+- Set up the boxes the way you like, open **Presets** and save it under your own name.
+- The Presets menu shows the starter plus the presets you saved in that Workflow. Tick **Show presets from all Workflows** in the Workflow menu to see everything.
+- Presets are saved only on your computer.
+
+## Everything else
+
+- **Drag and drop:** drop files or folders onto the window to add them to the tab you're on.
+- **Undo Last Action** puts everything back.
+- **Missing files:** files that were moved, renamed or deleted outside tidy show in red and are skipped.
+- The list clears after each run.
+- **Theme:** the icon button at the top right picks System, Light, Deep Slate or Dark. System follows your computer's setting. Your choice is remembered.
+- **Update notice:** on launch tidy quietly checks GitHub for a newer version. If there is one, a small "tidy X is out" link shows at the bottom. Nothing shows if you're up to date or offline.
+- **About** (top right) shows who made tidy and the version number.
+
+## For developers
+
+You only need this if you want to run tidy from the source code or build it yourself.
+
+**Run from source:** needs Python 3.8+ (tkinter comes with the standard Windows and Mac installers). No other installs.
+
+```
+python tidy.py
+```
+
+**Run the tests:** automatic checks for the rename and grouping logic live in `tests/`. GitHub runs them on every pull request (a green check means they passed).
+
+```
+python -m unittest discover tests
+```
+
+**Build the exe yourself:**
+
+1. Install Python from [python.org](https://www.python.org/downloads/) and tick **Add python.exe to PATH**.
+2. Double-click `build_exe.bat`.
+3. `tidy.exe` appears in the same folder.
+
+**Build the Mac app yourself:** on a Mac with Python from [python.org](https://www.python.org/downloads/), run `bash tools/build_mac.sh`. `dist/tidy.dmg` appears.
+
+Official releases (`tidy.exe` and `tidy.dmg`) are built automatically by GitHub whenever `VERSION` changes.
+
+### Project files
+
+| File | What it is |
+|---|---|
+| `tidy.py` | The whole app |
+| `build_exe.bat` | One-click Windows .exe build (uses PyInstaller) |
+| `tools/build_mac.sh` | Mac build: `tidy.app` wrapped in `tidy.dmg` (uses PyInstaller) |
+| `VERSION` | The current version. Changing it publishes a new release |
+| `tests/test_tidy.py` | Automatic checks for the rename, clash and grouping logic |
+| `.github/workflows/tests.yml` | Runs the tests on GitHub for every pull request |
+| `.github/workflows/release.yml` | Builds `tidy.exe` and `tidy.dmg` on GitHub and publishes them as a Release whenever `VERSION` changes |
+| `assets/` | Logo (light and dark), `tidy.ico` for the exe, screenshots |
+| `docs/GUIDE.md` | This guide |
+| `tools/make_logo.py` | Draws the logo and `tidy.ico` (needs cairocffi) |
+| `tools/make_images.py` | Regenerates the rounded UI pieces and logos embedded in `tidy.py` from the colors in `PALETTES` (needs Pillow + cairocffi) |
