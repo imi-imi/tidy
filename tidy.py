@@ -27,20 +27,27 @@ PROFILE_URL = "https://github.com/imi-imi"
 RELEASES_API = "https://api.github.com/repos/imi-imi/tidy/releases/latest"
 IS_MAC = sys.platform == "darwin"
 
-# Text size: text you read (lists, boxes, labels, hints) goes through fs(), so one setting makes it bigger or
-# smaller. The window, buttons, tabs, header and menus keep their size (they use plain numbers).
+# Text size: all text goes through pt() or fs(). BASE_TEXT makes every piece of text bigger at once.
+# Text you read (lists, boxes, labels, hints) goes through fs(), so the Aa setting also makes it bigger or
+# smaller. Buttons, tabs, header and menus use pt(): they grow with BASE_TEXT but not with Aa.
 TEXT_SIZES = (("small", "Small", 0.9), ("default", "Default", 1.0), ("large", "Large", 1.15), ("larger", "Larger", 1.3))
 DEFAULT_TEXT_SIZE = "default"  # the normal size for the screen; Aa changes it
 TEXT = {"factor": 1.0}
+BASE_TEXT = 1.2  # every font size is multiplied by this (1.0 = the old, smaller text)
 
 
 def text_factor(key):
     return dict((k, f) for k, _label, f in TEXT_SIZES).get(key, 1.0)
 
 
+def pt(points):
+    """A font size for fixed text (buttons, tabs, titles), scaled by BASE_TEXT only."""
+    return max(7, round(points * BASE_TEXT))
+
+
 def fs(points):
-    """A font size, scaled by the Text size setting."""
-    return max(7, round(points * TEXT["factor"]))
+    """A font size, scaled by BASE_TEXT and the Text size setting."""
+    return max(7, round(points * BASE_TEXT * TEXT["factor"]))
 
 
 def version_tuple(v):
@@ -925,39 +932,39 @@ def set_theme(root, mode):
     s.configure("CardIn.TFrame", background=C["card"])
     s.configure("TLabel", background=C["bg"], foreground=C["text"])
     s.configure("Card.TLabel", background=C["card"], foreground=C["text"])
-    s.configure("CardTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, 11, "bold"))
+    s.configure("CardTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, pt(11), "bold"))
     s.configure("CardHint.TLabel", background=C["card"], foreground=C["muted"], font=(F, fs(9)))
-    s.configure("Muted.TLabel", background=C["bg"], foreground=C["muted"], font=(F, 9))
-    s.configure("Done.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, 9, "bold"))
-    s.configure("Title.TLabel", background=C["bg"], foreground=C["text"], font=(F, 18, "bold"))
-    s.configure("Sub.TLabel", background=C["bg"], foreground=C["muted"], font=(F, 10))
-    s.configure("Section.TLabel", background=C["bg"], foreground=C["text"], font=(F, 13, "bold"))
+    s.configure("Muted.TLabel", background=C["bg"], foreground=C["muted"], font=(F, pt(9)))
+    s.configure("Done.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, pt(9), "bold"))
+    s.configure("Title.TLabel", background=C["bg"], foreground=C["text"], font=(F, pt(18), "bold"))
+    s.configure("Sub.TLabel", background=C["bg"], foreground=C["muted"], font=(F, pt(10)))
+    s.configure("Section.TLabel", background=C["bg"], foreground=C["text"], font=(F, pt(13), "bold"))
     s.configure("FolderBar.TLabel", background=C["card"], foreground=C["text"], font=(F, fs(10), "bold"), padding=(12, 6))
-    s.configure("Tagline.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, 9, "bold"))
-    s.configure("AboutTagline.TLabel", background=C["card"], foreground=C["accent2"], font=(F, 10, "bold"))
-    s.configure("Badge.TLabel", background=C["card"], foreground=C["on_accent"], font=(F, 9, "bold"), padding=(12, 4))
-    s.configure("Pill.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, 9, "bold"), padding=(12, 5))
+    s.configure("Tagline.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(9), "bold"))
+    s.configure("AboutTagline.TLabel", background=C["card"], foreground=C["accent2"], font=(F, pt(10), "bold"))
+    s.configure("Badge.TLabel", background=C["card"], foreground=C["on_accent"], font=(F, pt(9), "bold"), padding=(12, 4))
+    s.configure("Pill.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, pt(9), "bold"), padding=(12, 5))
     s.configure("Summary.TLabel", background=C["bg"], foreground=C["muted"], font=(F, fs(10)))
     s.configure("Warn.TLabel", background=C["bg"], foreground=C["red"], font=(F, fs(10)))
-    s.configure("AboutTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, 20, "bold"))
-    s.configure("AboutBody.TLabel", background=C["card"], foreground=C["text"], font=(F, 10))
-    s.configure("AboutFree.TLabel", background=C["card"], foreground=C["yellow"], font=(F, 10, "bold"))
-    s.configure("AboutLink.TLabel", background=C["card"], foreground=C["accent2"], font=(F, 10))
-    s.configure("Update.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, 10))
-    s.configure("UpdateHover.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, 10, "underline"))
-    s.configure("AboutLinkHover.TLabel", background=C["card"], foreground=C["accent2"], font=(F, 10, "underline"))
+    s.configure("AboutTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, pt(20), "bold"))
+    s.configure("AboutBody.TLabel", background=C["card"], foreground=C["text"], font=(F, pt(10)))
+    s.configure("AboutFree.TLabel", background=C["card"], foreground=C["yellow"], font=(F, pt(10), "bold"))
+    s.configure("AboutLink.TLabel", background=C["card"], foreground=C["accent2"], font=(F, pt(10)))
+    s.configure("Update.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(10)))
+    s.configure("UpdateHover.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(10), "underline"))
+    s.configure("AboutLinkHover.TLabel", background=C["card"], foreground=C["accent2"], font=(F, pt(10), "underline"))
 
     # buttons (the rounded image draws the shape; background = whatever is behind the button)
     for style, behind, fg, font, pad in (
-            ("TButton", C["bg"], C["text"], (F, 10), (14, 7)),
-            ("Accent.TButton", C["bg"], C["on_accent"], (F, 10, "bold"), (20, 8)),
-            ("Card.TButton", C["card"], C["text"], (F, 10), (14, 7)),
-            ("CardAccent.TButton", C["card"], C["on_accent"], (F, 10, "bold"), (20, 8)),
-            ("Ghost.TButton", C["card"], C["muted"], (F, 10), (10, 5)),
-            ("Tab.TButton", C["bg"], C["muted"], (F, 10, "bold"), (20, 7)),
-            ("Seg.TButton", C["bg"], C["muted"], (F, 9, "bold"), (12, 5)),
-            ("Tile.TButton", C["card"], C["text"], (F, 10), (18, 12)),
-            ("TileOn.TButton", C["card"], C["on_accent"], (F, 10, "bold"), (18, 12))):
+            ("TButton", C["bg"], C["text"], (F, pt(10)), (14, 7)),
+            ("Accent.TButton", C["bg"], C["on_accent"], (F, pt(10), "bold"), (20, 8)),
+            ("Card.TButton", C["card"], C["text"], (F, pt(10)), (14, 7)),
+            ("CardAccent.TButton", C["card"], C["on_accent"], (F, pt(10), "bold"), (20, 8)),
+            ("Ghost.TButton", C["card"], C["muted"], (F, pt(10)), (10, 5)),
+            ("Tab.TButton", C["bg"], C["muted"], (F, pt(10), "bold"), (20, 7)),
+            ("Seg.TButton", C["bg"], C["muted"], (F, pt(9), "bold"), (12, 5)),
+            ("Tile.TButton", C["card"], C["text"], (F, pt(10)), (18, 12)),
+            ("TileOn.TButton", C["card"], C["on_accent"], (F, pt(10), "bold"), (18, 12))):
         s.configure(style, background=behind, foreground=fg, font=font, padding=pad,
                     borderwidth=0, focusthickness=0, relief="flat")
         s.map(style, background=[("active", behind), ("pressed", behind)])
@@ -984,7 +991,7 @@ def set_theme(root, mode):
 
     # tree
     s.configure("Treeview", background=C["card"], fieldbackground=C["card"], foreground=C["text"],
-                rowheight=round(28 * TEXT["factor"]), borderwidth=0, relief="flat")
+                rowheight=round(28 * BASE_TEXT * TEXT["factor"]), borderwidth=0, relief="flat")
     s.map("Treeview", background=[("selected", C["sel"])], foreground=[("selected", "#ffffff")])
     s.configure("Treeview.Heading", background=C["field"], foreground=C["muted"], relief="flat",
                 borderwidth=0, font=(F, fs(9), "bold"), padding=(8, 6))
@@ -1072,7 +1079,7 @@ class PopupMenu(tk.Toplevel):
             r = tk.Frame(box, bg=C["card"], cursor="" if muted else "hand2")
             r.pack(fill="x")
             lab = tk.Label(r, text=("   " if image else "") + text, anchor="w", bg=C["card"],
-                           fg=C["muted"] if muted else C["text"], font=(F, 10), padx=10, pady=6,
+                           fg=C["muted"] if muted else C["text"], font=(F, pt(10)), padx=10, pady=6,
                            image=image or "", compound="left")
             lab.pack(side="left", fill="x", expand=True)
             parts = [r, lab]
@@ -1083,7 +1090,7 @@ class PopupMenu(tk.Toplevel):
                 parts.append(tick)
                 clickable.append(tick)
             if on_delete:
-                x = tk.Label(r, text="✕", bg=C["card"], fg=C["muted"], font=(F, 9), padx=10, cursor="hand2")
+                x = tk.Label(r, text="✕", bg=C["card"], fg=C["muted"], font=(F, pt(9)), padx=10, cursor="hand2")
                 x.pack(side="right")
                 x.bind("<Enter>", lambda _e: x.configure(fg=C["red"]))
                 x.bind("<Leave>", lambda _e: x.configure(fg=C["muted"]))
@@ -1410,11 +1417,11 @@ class WorkflowDialog(tk.Toplevel):
         F = app.F
         body = tk.Frame(self, bg=C["card"], padx=28, pady=24)
         body.pack(fill="both", expand=True)
-        tk.Label(body, text="Choose your Workflow", bg=C["card"], fg=C["text"], font=(F, 16, "bold"),
+        tk.Label(body, text="Choose your Workflow", bg=C["card"], fg=C["text"], font=(F, pt(16), "bold"),
                  anchor="w").pack(fill="x")
         tk.Label(body, text="Pick what you work on and tidy starts with suggestions that fit. Nothing is locked: "
                             "switch any time with the Workflow button at the top.",
-                 bg=C["card"], fg=C["muted"], font=(F, 10), anchor="w", justify="left", wraplength=620
+                 bg=C["card"], fg=C["muted"], font=(F, pt(10)), anchor="w", justify="left", wraplength=round(620 * BASE_TEXT)
                  ).pack(fill="x", pady=(4, 14))
         # an even grid, two per row, in the order of WORKFLOWS. Tiles are tidy's own rounded buttons:
         # the chosen one turns blue like the selected tab. With an odd number, the first one (General)
@@ -2699,9 +2706,9 @@ class App(tk.Tk):
     def fit_window_to_text(self, first=False):
         """The window's starting size (the same at every text size; only the text grows)."""
         sw, sh = self.winfo_screenwidth() - 40, self.winfo_screenheight() - 90
-        self.minsize(min(860, sw), min(680, sh))
+        self.minsize(min(960, sw), min(720, sh))
         if first:
-            self.geometry(f"{min(1000, sw)}x{min(900, sh)}")
+            self.geometry(f"{min(1120, sw)}x{min(940, sh)}")
 
     def show_text_menu(self):
         items = [("TEXT SIZE", None, None)]
