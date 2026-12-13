@@ -448,3 +448,20 @@ class WorkflowTests(unittest.TestCase):
         files = ["DOORWood_Creak_RK_Lib.wav", "DOORWood_Slam_RK_Lib.wav", "FOOTGravel_Run_RK_Lib.wav"]
         groups = tidy.group_similar(files, tidy.get_workflow("audio")["folders"]["parts"])
         self.assertEqual(sorted(groups), ["DOORWood", "FOOTGravel_Run_RK_Lib"])
+
+
+class FolderBarTests(unittest.TestCase):
+    def test_one_folder(self):
+        a = os.path.join("proj", "Barrel")
+        self.assertEqual(tidy.folder_summary([os.path.join(a, "x.fbx"), os.path.join(a, "y.png")]), (a, a))
+
+    def test_several_folders_show_the_shared_parent(self):
+        text, folder = tidy.folder_summary([os.path.join("proj", "A", "x.fbx"), os.path.join("proj", "B", "y.fbx")])
+        self.assertEqual(folder, "proj")
+        self.assertTrue(text.startswith("2 folders inside"))
+
+    def test_nothing_loaded(self):
+        self.assertEqual(tidy.folder_summary([]), (None, None))
+
+    def test_default_layout_is_known(self):
+        self.assertIn(tidy.DEFAULT_LAYOUT, tidy.LAYOUTS)

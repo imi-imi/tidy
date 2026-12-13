@@ -26,6 +26,11 @@ Windows may show "Windows protected your PC" the first time, because the exe isn
 
 ## Features
 
+**Home and layout**
+- tidy opens on **Home**: pick Rename Files, Rename Folders or Create Folders, or drop files or a project folder and tidy asks which one to use. **← Home** at the left of the tabs goes back
+- **Layout** switch at the right of the tabs: **Columns** (rename boxes on the left, the list on the right) or **Stacked** (everything top to bottom). tidy remembers your choice. Create Folders keeps its own layout either way
+- The bar under each list shows which folder the files are in, with an **Open** button. The Location column only shows when the files come from more than one folder
+
 **Workflows**
 - The first time tidy opens it asks **Choose your Workflow**: General, 3D Art, Photography, Audio & SFX or Video & VFX
 - A Workflow fills in starting suggestions for that kind of work. Nothing is locked: change any box, or switch Workflow any time with the button at the top right
