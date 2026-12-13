@@ -4,7 +4,7 @@
 
 **Made for creatives. Handy for everyone.** Bulk rename files and folders, and sort files into folders by name.
 
-[![Download tidy.exe for Windows](https://img.shields.io/badge/Download-tidy.exe%20for%20Windows-2563eb?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)
+[![Download tidy.exe for Windows](https://img.shields.io/badge/Download-tidy.exe%20for%20Windows-2563eb?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMGgxMS40djExLjRIMHpNMTIuNiAwSDI0djExLjRIMTIuNnpNMCAxMi42aDExLjRWMjRIMHpNMTIuNiAxMi42SDI0VjI0SDEyLjZ6Ii8+PC9zdmc+)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.exe)
 [![Download tidy.dmg for Mac](https://img.shields.io/badge/Download-tidy.dmg%20for%20Mac-2563eb?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/imi-imi/tidy/releases/latest/download/tidy.dmg)
 
 **Windows:** download and double-click. If Windows warns you the first time, click **More info > Run anyway**.
