@@ -2181,13 +2181,15 @@ class App(tk.Tk):
             b.pack(side="left", padx=(0, 4))
             self.tab_btns.append(b)
         # Layout switch at the right of the tabs: Columns (rules left, list right) or Stacked (the long layout)
+        # (hidden on Home, where there's nothing to lay out)
+        self.layout_box = ttk.Frame(tabbar)
         self.layout_btns = {}
         for key, label in (("stacked", "Stacked"), ("columns", "Columns")):
-            b = ttk.Button(tabbar, text=label, style="Seg.TButton", takefocus=False,
+            b = ttk.Button(self.layout_box, text=label, style="Seg.TButton", takefocus=False,
                            command=lambda k=key: self.set_layout(k))
             b.pack(side="right", padx=(4, 0))
             self.layout_btns[key] = b
-        ttk.Label(tabbar, text="Layout", style="Muted.TLabel").pack(side="right", padx=(0, 6))
+        ttk.Label(self.layout_box, text="Layout", style="Muted.TLabel").pack(side="right", padx=(0, 6))
         self.mark_layout()
         self.home = HomePage(stack, self)
         self.home.grid(row=0, column=0, sticky="nsew")
@@ -2381,6 +2383,7 @@ class App(tk.Tk):
     def show_home(self):
         self.home_showing = True
         self.home.tkraise()
+        self.layout_box.pack_forget()
         self.home_btn.state(["selected"])
         for b in self.tab_btns:
             b.state(["!selected"])
@@ -2393,6 +2396,8 @@ class App(tk.Tk):
 
     def show_tab(self, i):
         self.home_showing = False
+        if not self.layout_box.winfo_manager():
+            self.layout_box.pack(side="right")
         self.home_btn.state(["!selected"])
         self.tabs[i].arrange(self.layout_mode)  # catch up on a layout switch made on another page
         self.current = i
