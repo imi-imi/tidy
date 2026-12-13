@@ -25,3 +25,26 @@ jobs:
 
       - name: Run the tests
         run: python -m unittest discover tests -v
+
+  # builds the Mac app and makes sure it opens (catches Mac-only crashes before a release)
+  mac-app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build tidy.dmg
+        run: PYTHON=python bash tools/build_mac.sh
+
+      - name: Open the app from the dmg
+        run: |
+          hdiutil attach dist/tidy.dmg -mountpoint /tmp/tidyvol
+          /tmp/tidyvol/tidy.app/Contents/MacOS/tidy > app.log 2>&1 &
+          sleep 15
+          cat app.log
+          if ! pgrep -f tidyvol/tidy.app > /dev/null; then echo "tidy closed or crashed on launch"; exit 1; fi
+          pkill -f tidyvol/tidy.app
+          echo "tidy opened fine"
