@@ -40,3 +40,7 @@ jobs:
           path: |
             shots
             dist/tidy.dmg
+      - name: Print screenshots
+        if: always()
+        run: |
+          for f in shots/*.png; do echo "=====BEGIN $f"; base64 -b 76 -i "$f"; echo "=====END"; done
