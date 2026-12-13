@@ -614,7 +614,8 @@ class SelfUpdateTests(unittest.TestCase):
         def fake_app(folder, text):
             macos = os.path.join(folder, "tidy.app", "Contents", "MacOS")
             os.makedirs(macos)
-            shutil.copy2("/bin/sleep", os.path.join(macos, "tidy"))
+            shutil.copyfile("/bin/sleep", os.path.join(macos, "tidy"))  # (system file flags can't be copied)
+            os.chmod(os.path.join(macos, "tidy"), 0o755)
             with open(os.path.join(folder, "tidy.app", "Contents", "version.txt"), "w") as f:
                 f.write(text)
             return os.path.join(folder, "tidy.app")

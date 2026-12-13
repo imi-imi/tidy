@@ -48,36 +48,3 @@ jobs:
           if ! pgrep -f tidyvol/tidy.app > /dev/null; then echo "tidy closed or crashed on launch"; exit 1; fi
           pkill -f tidyvol/tidy.app
           echo "tidy opened fine"
-  # TEMPORARY: real self-update on a frozen tidy-like exe
-  e2e-windows-update:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Build two versions and update one into the other
-        shell: bash
-        run: |
-          python -m pip install --quiet pyinstaller
-          python - <<'PY'
-          import re
-          src = open("tidy.py", encoding="utf-8").read()
-          a = src.index("def ssl_context():"); b = src.index("def update_file():")
-          c = src.index("UPDATE_PREFIX ="); d = src.index("def newer_release(")
-          head = "import os, sys, json, shutil, subprocess\nIS_MAC = sys.platform == 'darwin'\nREPO_URL='https://github.com/imi-imi/tidy'\nRELEASES_API=''\n"
-          open("tools/tidy_update_funcs.py", "w").write(head + src[c:d])
-          p = open("tools/e2e_probe.py").read()
-          open("tools/probe_v1.py", "w").write(p.replace("__MARK__", "v1"))
-          open("tools/probe_v2.py", "w").write(p.replace("__MARK__", "v2"))
-          PY
-          cd tools
-          python -m PyInstaller --onefile --windowed --noconfirm --name tidy probe_v1.py --distpath d1 >/dev/null 2>&1
-          python -m PyInstaller --onefile --windowed --noconfirm --name tidy probe_v2.py --distpath d2 >/dev/null 2>&1
-          mkdir -p app && cp d1/tidy.exe app/tidy.exe && cp d2/tidy.exe app/tidy-update.exe
-          ./app/tidy.exe "$(cygpath -w "$PWD/app/tidy-update.exe")" &
-          sleep 25
-          cat app/log.txt; ls app
-          grep -q "v1 swapped" app/log.txt && grep -q "v2 started frozen=True" app/log.txt || { echo "self-update FAILED"; exit 1; }
-          ./app/tidy.exe; sleep 10; cat app/log.txt
-          echo "self-update worked: v1 swapped itself for v2 and v2 started"
