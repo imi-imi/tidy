@@ -1,12 +1,14 @@
 """
 tidy
 ----
-Three tabs: Rename Files, Rename Folders, Create Folders (group files by name similarity).
+Four tools: Rename Files, Rename Folders, Create Folders (group files by name similarity)
+and Find Duplicates (copies with the same contents go to the Recycle Bin / Trash or a folder).
 
 Run:  python tidy.py
 Needs only Python 3.8+ (tkinter is included with the standard Windows/Mac installer).
 """
 
+import hashlib
 import io
 import json
 import os
@@ -722,6 +724,166 @@ def open_folder(path):
         subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", path])
 
 
+# ---------------------------------------------------------------- duplicates
+# A copy's name often ends in " (1)", " - Copy", "_copy", "copy 2" or "Kopie": the file without that is the original.
+COPY_MARK = re.compile(r"(\s*\(\d+\)|[\s_-]+(-\s*)?(copy|kopie|copie)(\s*\(?\d+\)?)?)$", re.I)
+HEAD = 64 * 1024  # bytes read first: most files that differ already differ here
+
+
+def looks_like_copy(path):
+    return bool(COPY_MARK.search(os.path.splitext(os.path.basename(path))[0]))
+
+
+def keeper_order(path):
+    """Sort key for which copy to keep: a name without "copy" or "(1)" first, then the oldest, then the shortest name."""
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        mtime = float("inf")
+    return (looks_like_copy(path), mtime, len(os.path.basename(path)), path.lower())
+
+
+def _digest(path, limit=None):
+    h = hashlib.blake2b(digest_size=20)
+    left = limit
+    with open(path, "rb") as f:
+        while left is None or left > 0:
+            chunk = f.read(1 << 20 if left is None else min(1 << 20, left))
+            if not chunk:
+                break
+            h.update(chunk)
+            if left is not None:
+                left -= len(chunk)
+    return h.hexdigest()
+
+
+def find_duplicates(paths, progress=None, stop=None):
+    """Files with exactly the same contents, whatever their names. Returns [(key, [paths])] with the copy to keep
+    first in each group. Cheap checks go first: only files of the same size are read, and only the first 64 KB
+    until that matches too. Empty files are left out (they all match each other but aren't real copies).
+    progress(done, total) is called now and then; stop() returning True ends the scan early (returns [])."""
+    by_size, seen = {}, set()
+    for p in paths:
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        if not os.path.isfile(p) or st.st_size == 0:
+            continue
+        ident = (st.st_dev, st.st_ino) if st.st_ino else os.path.normcase(os.path.realpath(p))
+        if ident in seen:  # the same file loaded twice (or a hard link): not a copy
+            continue
+        seen.add(ident)
+        by_size.setdefault(st.st_size, []).append(p)
+    todo = [(size, group) for size, group in by_size.items() if len(group) > 1]
+    total, done = sum(len(g) for _s, g in todo), 0
+    out = []
+    for size, group in todo:
+        by_head = {}
+        for p in group:
+            if stop and stop():
+                return []
+            try:
+                by_head.setdefault(_digest(p, HEAD), []).append(p)
+            except OSError:
+                pass
+            done += 1
+            if progress:
+                progress(done, total)
+        for same in (g for g in by_head.values() if len(g) > 1):
+            if size <= HEAD:  # the first 64 KB was the whole file
+                by_full = {"": same}
+            else:
+                by_full = {}
+                for p in same:
+                    if stop and stop():
+                        return []
+                    try:
+                        by_full.setdefault(_digest(p), []).append(p)
+                    except OSError:
+                        pass
+            for key, g in by_full.items():
+                if len(g) > 1:
+                    out.append((f"{size}:{key or _digest(g[0])}", sorted(g, key=keeper_order)))
+    out.sort(key=lambda kg: os.path.basename(kg[1][0]).lower())
+    return out
+
+
+def human_size(n):
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "bytes" else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+TRASH_NAME = "Trash" if IS_MAC else "Recycle Bin"
+
+
+def move_to_trash(path):
+    """Send a file to the Recycle Bin (Windows) or the Trash (Mac), where it can be put back from.
+    Raises OSError if that isn't possible, and never deletes the file for good."""
+    path = os.path.abspath(path)
+    if not os.path.lexists(path):
+        raise FileNotFoundError(path)
+    if os.name == "nt":
+        _trash_windows(path)
+    elif IS_MAC:
+        _trash_mac(path)
+    else:
+        if not shutil.which("gio") or subprocess.run(["gio", "trash", path], capture_output=True).returncode:
+            raise OSError("Couldn't move it to the Trash")
+    if os.path.lexists(path):
+        raise OSError(f"Couldn't move it to the {TRASH_NAME}")
+
+
+def _trash_windows(path):
+    import ctypes
+    from ctypes import wintypes
+    # Only fixed drives have a Recycle Bin. On USB sticks and network drives Windows would delete the
+    # file for good instead, so tidy refuses there.
+    root = os.path.splitdrive(path)[0] + "\\"
+    if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(root)) != 3:  # 3 = DRIVE_FIXED
+        raise OSError("This drive has no Recycle Bin. Use \"Move into a Duplicates folder\" instead")
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", ctypes.c_uint), ("pFrom", ctypes.c_wchar_p),
+                    ("pTo", ctypes.c_wchar_p), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", ctypes.c_wchar_p)]
+
+    # FO_DELETE, with FOF_ALLOWUNDO (to the Recycle Bin) | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI
+    op = SHFILEOPSTRUCTW(None, 3, path + "\0", None, 0x40 | 0x10 | 0x04 | 0x400, False, None, None)
+    if ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) or op.fAnyOperationsAborted:
+        raise OSError("Windows couldn't move it to the Recycle Bin (is it open in another app?)")
+
+
+def _trash_mac(path):
+    """NSFileManager trashItemAtURL, the same call Finder uses. Needs no permission prompt."""
+    import ctypes
+    objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
+    ctypes.cdll.LoadLibrary("/System/Library/Frameworks/Foundation.framework/Foundation")
+    objc.objc_getClass.restype = objc.sel_registerName.restype = ctypes.c_void_p
+    objc.objc_getClass.argtypes = objc.sel_registerName.argtypes = [ctypes.c_char_p]
+    send_addr = ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+
+    def send(restype, obj, sel, *args):
+        argtypes = [ctypes.c_void_p] * (2 + len(args))
+        if args and isinstance(args[0], bytes):
+            argtypes[2] = ctypes.c_char_p
+        fn = ctypes.CFUNCTYPE(restype, *argtypes)(send_addr)
+        target = objc.objc_getClass(obj) if isinstance(obj, bytes) else obj
+        return fn(target, objc.sel_registerName(sel), *args)
+
+    pool = send(ctypes.c_void_p, b"NSAutoreleasePool", b"new")
+    try:
+        s = send(ctypes.c_void_p, b"NSString", b"stringWithUTF8String:", path.encode("utf-8"))
+        url = send(ctypes.c_void_p, b"NSURL", b"fileURLWithPath:", s)
+        fm = send(ctypes.c_void_p, b"NSFileManager", b"defaultManager")
+        if not send(ctypes.c_bool, fm, b"trashItemAtURL:resultingItemURL:error:", url, None, None):
+            raise OSError("macOS couldn't move it to the Trash")
+    finally:
+        send(None, pool, b"drain")
+
+
 FILE_TYPES = [
     ("All files", "*"),
     ("Images", "*.png *.jpg *.jpeg *.tga *.tif *.tiff *.exr *.hdr *.bmp *.gif *.psd *.webp *.dds "
@@ -1080,7 +1242,7 @@ def set_theme(root, mode):
             ("Card.TButton", C["card"], C["text"], (F, pt(10)), (14, 7)),
             ("CardAccent.TButton", C["card"], C["on_accent"], (F, pt(10), "bold"), (20, 8)),
             ("Ghost.TButton", C["card"], C["muted"], (F, pt(10)), (10, 5)),
-            ("Tab.TButton", C["bg"], C["muted"], (F, pt(10), "bold"), (20, 7)),
+            ("Tab.TButton", C["bg"], C["muted"], (F, pt(10), "bold"), (16, 7)),
             ("Seg.TButton", C["bg"], C["muted"], (F, pt(9), "bold"), (12, 5)),
             ("Tile.TButton", C["card"], C["text"], (F, pt(10)), (18, 12)),
             ("TileOn.TButton", C["card"], C["on_accent"], (F, pt(10), "bold"), (18, 12))):
@@ -2478,12 +2640,199 @@ class CreateFoldersTab(Tab):
         return messagebox.askyesno("Confirm", f"{verb} {len(self.plan)} files into {folders} folders?" + clash_note(self.clashes))
 
 
+# ---------------------------------------------------------------- tab 4: find duplicates
+class DuplicateOptions:
+    """The "Duplicates" card: where the extra copies go. Built twice like RuleBox (one copy per layout,
+    sharing the same choice), so it plugs into Tab.arrange the same way."""
+
+    def __init__(self, parent, on_change):
+        self.where = tk.StringVar(value="trash")
+        self.cards = {}
+        for columns in (True, False):
+            body = card(parent, "Extra copies", None if columns else "tidy keeps one copy of each file.")
+            body.master.pack_forget()
+            choices = ttk.Frame(body, style="CardIn.TFrame")
+            choices.pack(fill="x")
+            for i, (value, label) in enumerate((("trash", f"Move to the {TRASH_NAME}"),
+                                                 ("folder", "Move into a Duplicates folder"))):
+                ttk.Radiobutton(choices, text=label, variable=self.where, value=value, command=on_change).pack(
+                    side="top" if columns else "left", anchor="w", padx=(0, 0 if columns else 24),
+                    pady=(0, 4) if columns else 0)
+            hint = ("Which copy stays: the one without \"copy\" or \"(1)\" in its name, then the oldest. "
+                    "Double-click a file in the list to keep that one instead.")
+            ttk.Label(body, text=hint, style="CardHint.TLabel", wraplength=300 if columns else 820,
+                      justify="left").pack(anchor="w", fill="x", pady=(8, 0))
+            self.cards[columns] = {"outer": body.master}
+
+    def layout(self, columns):
+        pass
+
+
+class DuplicatesTab(Tab):
+    go_text = "Clean Up Duplicates"
+    empty_text = "Click  ＋ Select Files  or  Select Folder  to look for duplicates"
+
+    def build(self):
+        self.groups = []      # [(key, [paths])], the copy tidy keeps first
+        self.keep = {}        # key -> path picked by double-click
+        self.scanning = None  # (done, total) while a scan runs
+        self._scan_id = 0
+        self.picker = FilePicker(self, self.load)
+        self.picker.recursive.set(True)  # copies are often in different subfolders
+        self.top = [self.picker.row]
+        self.rules = DuplicateOptions(self, self.refresh)  # Tab.arrange lays it out like the rules card
+        self.preview_card("Green = the copy that stays.  Double-click a file to keep that one instead.",
+                          ("what", "place"), ("File", "What happens", "Location"), (280, 220, 260))
+        self.short_hint = self.long_hint  # (the base class shortens hints that mention Select)
+        self.tree.bind("<Double-1>", self.pick_keeper)
+
+    def after_load(self):
+        self.picker.set_count(len(self.items))
+        self.keep = {k: v for k, v in self.keep.items() if v in self.items}
+        self.start_scan()
+
+    def start_scan(self):
+        """Look for copies in the background, so the window stays usable on big folders."""
+        self._scan_id += 1
+        scan_id, items = self._scan_id, list(self.items)
+        self.groups = []
+        if not items:
+            self.scanning = None
+            return
+        self.scanning = (0, 0)
+        result = {}
+
+        def work():
+            result["groups"] = find_duplicates(items, progress=lambda d, t: setattr(self, "scanning", (d, t)),
+                                               stop=lambda: scan_id != self._scan_id)
+        threading.Thread(target=work, daemon=True).start()
+        self.after(100, self._poll_scan, scan_id, result)
+
+    def _poll_scan(self, scan_id, result):
+        if scan_id != self._scan_id:  # a newer scan took over
+            return
+        if "groups" not in result:
+            self.refresh()
+            self.after(150, self._poll_scan, scan_id, result)
+            return
+        self.groups = result["groups"]
+        self.scanning = None
+        self.refresh()
+
+    def keeper(self, key, paths):
+        k = self.keep.get(key)
+        return k if k in paths else paths[0]
+
+    def _build(self, t):
+        self.plan = []
+        self.extras = []
+        if self.scanning is not None:
+            done, total = self.scanning
+            t.insert("", "end", iid="EMPTY", text="   Looking for copies...", tags=("empty",))
+            self.set_summary(f"Checking {done} of {total} files with the same size..." if total
+                             else f"Checking {len(self.items)} files...")
+            return
+        if not self.items:
+            self.show_empty(t)
+            self.set_summary("")
+            return
+        if not self.groups:
+            t.insert("", "end", iid="EMPTY", text="   No duplicates. Every file here is one of a kind.", tags=("empty",))
+            self.set_summary(f"No duplicates in {len(self.items)} files")
+            return
+        to_folder = self.rules.where.get() == "folder"
+        dest = self.duplicates_folder() if to_folder else None
+        freed = shown = 0
+        for key, paths in self.groups:
+            paths = [p for p in paths if os.path.exists(p)]
+            if len(paths) < 2:
+                continue
+            shown += 1
+            keep = self.keeper(key, paths)
+            size = os.path.getsize(keep)
+            node = t.insert("", "end", iid="G::" + key, open=True, tags=("folder",), text="  " + os.path.basename(keep),
+                            values=(f"{len(paths)} copies  ·  {human_size(size)} each", ""))
+            for i, p in enumerate([keep] + [p for p in paths if p != keep]):
+                if p == keep:
+                    what = "✓  Keep"
+                else:
+                    what = "→  Duplicates folder" if to_folder else f"→  {TRASH_NAME}"
+                    self.extras.append(p)
+                    freed += size
+                    if to_folder:
+                        self.plan.append((p, os.path.join(dest(p), os.path.basename(p))))
+                t.insert(node, "end", iid="F::" + p, text=os.path.basename(p), values=(what, os.path.dirname(p)),
+                         tags=tags_for(i, p == keep))
+        if not self.extras:
+            self.set_summary("No duplicates left")
+            return
+        n = len(self.extras)
+        self.set_summary(f"{n} extra {'copy' if n == 1 else 'copies'} of {shown} "
+                         f"{'file' if shown == 1 else 'files'}  ·  {human_size(freed)} to free up")
+
+    def duplicates_folder(self):
+        """One Duplicates folder in the folder that holds everything loaded (or beside each file if
+        they're on different drives)."""
+        try:
+            common = os.path.commonpath([os.path.dirname(p) for p in self.items])
+        except ValueError:
+            common = ""
+        return lambda p: os.path.join(common or os.path.dirname(p), "Duplicates")
+
+    def pick_keeper(self, _event):
+        iid = self.tree.focus()
+        if not iid.startswith("F::"):
+            return
+        node = self.tree.parent(iid)
+        if node.startswith("G::"):
+            self.keep[node[3:]] = iid[3:]
+            self.refresh()
+
+    def state_key(self):
+        return super().state_key() + (self.scanning is None,)
+
+    def go(self):
+        if self.scanning is not None:
+            return
+        self.refresh()
+        if not self.extras:
+            messagebox.showinfo("Nothing to do", "No duplicates to clean up. Load files or a folder first.")
+            return
+        n = len(self.extras)
+        copies = f"{n} extra {'copy' if n == 1 else 'copies'}"
+        if self.rules.where.get() == "folder":
+            if messagebox.askyesno("Confirm", f"Move {copies} into a Duplicates folder?"):
+                if self.app.execute(self.plan):
+                    self.clear_after_run()
+            return
+        if not messagebox.askyesno("Confirm", f"Move {copies} to the {TRASH_NAME}?\n\n"
+                                              f"You can put them back from the {TRASH_NAME} if you need them."):
+            return
+        done, errors = [], []
+        for p in self.extras:
+            try:
+                move_to_trash(p)
+                done.append(p)
+            except Exception as e:
+                errors.append(f"{os.path.basename(p)}: {e}")
+        self.app.forget_undo()
+        msg = f"Done. {len(done)} {'copy' if len(done) == 1 else 'copies'} moved to the {TRASH_NAME}."
+        if errors:
+            msg += f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15])
+        messagebox.showinfo("Finished", msg)
+        self.app.status.config(text="✓  " + msg.splitlines()[0], style="Done.TLabel" if done else "Muted.TLabel")
+        if done:
+            self.clear_after_run()
+
+
 # ---------------------------------------------------------------- home page
 HOME_TOOLS = [  # (name, what it does, tab index)
     ("Rename Files", "Prefixes, suffixes, find & replace, and type prefixes like SM_ and T_.", 0),
     ("Rename Folders", "Rename a set of folders, or every folder inside one.", 1),
     ("Create Folders", "Sort files into folders by shared name, like Barrel_01_*.", 2),
+    ("Find Duplicates", "Find copies of the same file, even with different names, and clear them out.", 3),
 ]
+TAB_NAMES = ("Rename Files", "Rename Folders", "Create Folders", "Duplicates")  # short, so every tab fits
 
 
 class HomePage(ttk.Frame):
@@ -2502,13 +2851,13 @@ class HomePage(ttk.Frame):
         row.pack(fill="x")
         for i, (name, what, tab) in enumerate(HOME_TOOLS):
             outer = ttk.Frame(row, style="Card.TFrame", padding=(16, 12))
-            outer.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 5, 0 if i == 2 else 5))
+            outer.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 5, 0 if i == len(HOME_TOOLS) - 1 else 5))
             row.columnconfigure(i, weight=1, uniform="tools")
             inner = ttk.Frame(outer, style="CardIn.TFrame")
             inner.pack(fill="both", expand=True)
             title = ttk.Label(inner, text=name, style="CardTitle.TLabel")
             title.pack(anchor="w")
-            desc = ttk.Label(inner, text=what, style="CardHint.TLabel", wraplength=260, justify="left")
+            desc = ttk.Label(inner, text=what, style="CardHint.TLabel", wraplength=200, justify="left")
             desc.pack(anchor="w", fill="x", pady=(4, 12))
             ttk.Button(inner, text="Open", width=8, takefocus=False,
                        style="CardAccent.TButton" if i == 0 else "Card.TButton",
@@ -2539,6 +2888,7 @@ class HomePage(ttk.Frame):
         if any(os.path.isdir(p) for p in paths):
             items.append(("Rename these folders", lambda: app.open_with(1, paths), None))
         items.append(("Sort the files into folders", lambda: app.open_with(2, paths), None))
+        items.append(("Find duplicates", lambda: app.open_with(3, paths), None))
         self.menu = PopupMenu(self.drop_btn, items, width=260)
 
 
@@ -2709,13 +3059,16 @@ class App(tk.Tk):
         self.files_tab = RenameFilesTab(stack, self)
         self.folders_tab = RenameFoldersTab(stack, self)
         self.create_tab = CreateFoldersTab(stack, self)
-        self.tabs = (self.files_tab, self.folders_tab, self.create_tab)
+        self.dupes_tab = DuplicatesTab(stack, self)
+        self.tabs = (self.files_tab, self.folders_tab, self.create_tab, self.dupes_tab)
         self.tab_btns = []
-        self.home_btn = ttk.Button(tabbar, text="Home", style="Tab.TButton", takefocus=False, command=self.show_home)
+        # width=0: each tab is as wide as its name, so all five fit beside the Layout switch
+        self.home_btn = ttk.Button(tabbar, text="Home", style="Tab.TButton", takefocus=False, width=0,
+                                   command=self.show_home)
         self.home_btn.pack(side="left", padx=(0, 4))
-        for i, (page, label) in enumerate(zip(self.tabs, ("Rename Files", "Rename Folders", "Create Folders"))):
+        for i, (page, label) in enumerate(zip(self.tabs, TAB_NAMES)):
             page.grid(row=0, column=0, sticky="nsew")
-            b = ttk.Button(tabbar, text=label, style="Tab.TButton", takefocus=False,
+            b = ttk.Button(tabbar, text=label, style="Tab.TButton", takefocus=False, width=0,
                            command=lambda i=i: self.show_tab(i))
             b.pack(side="left", padx=(0, 4))
             self.tab_btns.append(b)
@@ -2724,7 +3077,7 @@ class App(tk.Tk):
         self.layout_box = ttk.Frame(tabbar)
         self.layout_btns = {}
         for key, label in (("stacked", "Stacked"), ("columns", "Columns")):
-            b = ttk.Button(self.layout_box, text=label, style="Seg.TButton", takefocus=False,
+            b = ttk.Button(self.layout_box, text=label, style="Seg.TButton", takefocus=False, width=0,
                            command=lambda k=key: self.set_layout(k))
             b.pack(side="right", padx=(4, 0))
             self.layout_btns[key] = b
@@ -3003,6 +3356,11 @@ class App(tk.Tk):
                 self.after(3000, self.ask_update, version, url, tries - 1, files)
             return
         UpdateDialog(self, version, url, files)
+
+    def forget_undo(self):
+        """After something Undo can't take back (like emptying copies into the Recycle Bin / Trash)."""
+        self.undo_log = []
+        self.undo_btn.config(state="disabled")
 
     def undo(self):
         if not self.undo_log:
