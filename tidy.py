@@ -3213,6 +3213,9 @@ def update_settings(settings, change):
 
 
 # ---------------------------------------------------------------- main window
+RESIZE_SETTLE_MS = 120  # how long the window edge has to rest before the page re-lays itself out
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -3287,7 +3290,8 @@ class App(tk.Tk):
         # on each step of dragging the window edge, so keeping all five there made resizing laggy.
         stack = self.stack = ttk.Frame(self)
         stack.pack(fill="both", expand=True, padx=16)
-        stack.bind("<Configure>", lambda _e: self.fit_page(self.shown_page()))
+        self._fit_job = None
+        stack.bind("<Configure>", self.on_stack_resize)
 
         self.files_tab = RenameFilesTab(stack, self)
         self.folders_tab = RenameFoldersTab(stack, self)
@@ -3532,6 +3536,21 @@ class App(tk.Tk):
 
     def shown_page(self):
         return self.home if getattr(self, "home_showing", True) else self.current_tab()
+
+    def on_stack_resize(self, _e=None):
+        """While you drag the window edge, the page holds still and fills the new size once you pause.
+        Laying out a whole page on every step of the drag is what made resizing lag on Windows."""
+        if self._fit_job:
+            self.after_cancel(self._fit_job)
+        if not self.shown_page().place_info().get("width"):  # first time the window shows: fill it right away
+            self._fit_job = None
+            self.fit_page(self.shown_page())
+            return
+        self._fit_job = self.after(RESIZE_SETTLE_MS, self._fit_shown)
+
+    def _fit_shown(self):
+        self._fit_job = None
+        self.fit_page(self.shown_page())
 
     def fit_page(self, page):
         """Make a page fill the space under the tabs."""
