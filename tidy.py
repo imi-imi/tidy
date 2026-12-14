@@ -30,6 +30,8 @@ REPO_URL = "https://github.com/imi-imi/tidy"
 PROFILE_URL = "https://github.com/imi-imi"
 RELEASES_API = "https://api.github.com/repos/imi-imi/tidy/releases/latest"
 IS_MAC = sys.platform == "darwin"
+# a right-click: Button-3, plus Button-2 and Control-click on a Mac (Tk 8.6 calls the Mac right button 2)
+RIGHT_CLICK = ("<Button-3>", "<Button-2>", "<Control-Button-1>") if IS_MAC else ("<Button-3>",)
 
 # Text size: all text goes through pt() or fs(). BASE_TEXT makes every piece of text bigger at once.
 # Text you read (lists, boxes, labels, hints) goes through fs(), so the Aa slider also makes it bigger or
@@ -1475,9 +1477,10 @@ class PopupMenu(tk.Toplevel):
     """A dropdown in tidy's own style (the standard Windows menu looks out of place).
     items: (label, on_click, on_delete or None). An item with no on_click is a muted heading.
     footer: (label, on_click[, None, image]) shown under a line.
-    build: makes extra content under the items, e.g. build(box) for the Text size slider."""
+    build: makes extra content under the items, e.g. build(box) for the Text size slider.
+    at: (x, y) on screen to open there (a right-click menu) instead of under the anchor button."""
 
-    def __init__(self, anchor, items, empty_text="", footer=None, width=280, build=None):
+    def __init__(self, anchor, items, empty_text="", footer=None, width=280, build=None, at=None):
         super().__init__(anchor)
         self.withdraw()
         self.overrideredirect(True)
@@ -1535,15 +1538,20 @@ class PopupMenu(tk.Toplevel):
             build(box)
         if footer:
             tk.Frame(box, bg=C["border"], height=1).pack(fill="x", pady=6, padx=4)
-            row(*footer)
+            row(*footer, muted=footer[1] is None)
 
-        # place it under the button, lined up with its right edge, kept on screen
+        # place it under the button, lined up with its right edge (or at the mouse), kept on screen
         self.update_idletasks()
-        w = max(width, self.winfo_reqwidth())
-        x = anchor.winfo_rootx() + anchor.winfo_width() - w
-        y = anchor.winfo_rooty() + anchor.winfo_height() + 4
+        w, h = max(width, self.winfo_reqwidth()), self.winfo_reqheight()
+        if at:
+            x, y = at[0] + 2, at[1] + 2
+            if y + h > self.winfo_screenheight():  # near the bottom: open upward instead
+                y = max(0, at[1] - h - 2)
+        else:
+            x = anchor.winfo_rootx() + anchor.winfo_width() - w
+            y = anchor.winfo_rooty() + anchor.winfo_height() + 4
         x = max(0, min(x, self.winfo_screenwidth() - w))
-        self.geometry(f"{w}x{self.winfo_reqheight()}+{x}+{y}")
+        self.geometry(f"{w}x{h}+{x}+{y}")
         self.deiconify()
         round_corners(self)  # Windows 11's own soft corners and shadow, on top of the rounded panel
         self.lift()
@@ -2464,7 +2472,7 @@ class Tab(ttk.Frame):
         self.main = body.master
         self.head_hint = self.main.winfo_children()[0].winfo_children()[-1]
         self.long_hint = hint
-        self.short_hint = hint.split(".  Select")[0] + "."
+        self.short_hint = hint.split(".  Right-click")[0].split(".  Select")[0].rstrip(".") + "."
         self.col_widths = dict(zip(("#0",) + columns, widths))
         frame, self.tree = make_tree(body, columns, headings, widths)
         self.tree.bind("<Configure>", lambda _e: self.fit_columns())
@@ -2523,13 +2531,58 @@ class Tab(ttk.Frame):
         self.items = [remap_path(p, mapping) for p in self.items]
         self.refresh()
 
-    def drop_selected(self, _event=None):
-        for iid in self.tree.selection():
+    def bind_list_keys(self):
+        """Delete/Backspace and a right-click menu take rows off the list (the files themselves stay put)."""
+        for seq in ("<Delete>", "<BackSpace>"):  # BackSpace is the Mac "delete" key
+            self.tree.bind(seq, self.drop_selected)
+        for seq in RIGHT_CLICK:
+            self.tree.bind(seq, self.list_menu)
+
+    def selected_paths(self):
+        """The loaded paths behind the selected rows. A folder row stands for every file in it."""
+        out = []
+
+        def add(iid):
             path = iid.split("::", 1)[-1]
-            if path in self.items:
-                self.items.remove(path)
+            if path in self.items and path not in out:
+                out.append(path)
+            for kid in self.tree.get_children(iid):
+                add(kid)
+        for iid in self.tree.selection():
+            add(iid)
+        return out
+
+    def drop_selected(self, _event=None):
+        self.remove_items(self.selected_paths())
+        return "break"
+
+    def remove_items(self, paths):
+        if not paths:
+            return
+        gone = set(paths)
+        self.items = [p for p in self.items if p not in gone]
         self.after_load()
         self.refresh()
+        n = len(paths)
+        self.app.status.config(text=f"Removed {n} {'item' if n == 1 else 'items'} from the list. "
+                                    "Nothing was deleted.", style="Muted.TLabel")
+
+    def list_menu(self, e):
+        """Right-click a row: a small menu in tidy's own style to take it off the list."""
+        iid = self.tree.identify_row(e.y)
+        if not iid or iid == "EMPTY":
+            return
+        if iid not in self.tree.selection():  # right-clicking an unselected row picks just that row
+            self.tree.selection_set(iid)
+        self.tree.focus(iid)
+        paths = self.selected_paths()
+        if not paths:
+            return
+        n = len(paths)
+        label = "Remove from list" if n == 1 else f"Remove {n} from list"
+        PopupMenu(self.tree, [(label, lambda: self.remove_items(paths), None)],
+                  footer=("Files stay where they are", None), width=230, at=(e.x_root, e.y_root))
+        return "break"
 
     def state_key(self):
         """What the preview depends on from outside this tab: the files and whether they still exist."""
@@ -2615,10 +2668,9 @@ class RenameFilesTab(Tab):
         self.top = [self.picker.row]
         self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_types=True, remember=True,
                              hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx.  {date} = the photo's or file's date.")
-        self.preview_card("Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.",
+        self.preview_card("Green = will change.  Yellow = name already taken.  Right-click or Delete to take rows off the list.",
                           ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
-        self.tree.bind("<Delete>", self.drop_selected)
-        self.tree.bind("<BackSpace>", self.drop_selected)  # the Mac "delete" key
+        self.bind_list_keys()
 
     def after_load(self):
         self.picker.set_count(len(self.items))
@@ -2666,10 +2718,9 @@ class RenameFoldersTab(Tab):
         self.count.pack(side="right")
         ttk.Button(row, text="Clear List", command=lambda: self.load([], False)).pack(side="right", padx=(0, 10))
         self.rules = RuleBox(self, "Rename", self.schedule_refresh)
-        self.preview_card("Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.",
+        self.preview_card("Green = will change.  Yellow = name already taken.  Right-click or Delete to take rows off the list.",
                           ("new", "where"), ("Current folder name", "New name", "Location"), (250, 250, 260))
-        self.tree.bind("<Delete>", self.drop_selected)
-        self.tree.bind("<BackSpace>", self.drop_selected)  # the Mac "delete" key
+        self.bind_list_keys()
 
     def add_folder(self):
         d = filedialog.askdirectory(title="Pick a folder to rename")
@@ -2784,11 +2835,10 @@ class CreateFoldersTab(Tab):
         o.columnconfigure(1, weight=1)
 
         self.rules = RuleBox(self, "Folder names", self.schedule_refresh, hint="Example: Add prefix  Props_  →  Props_Barrel")
-        self.preview_card("Double-click a folder to rename it.  Select files + Delete to remove them.",
+        self.preview_card("Double-click a folder to rename it.  Right-click to take files off the list.",
                           ("new", "count"), ("Folder / File", "New name", "Files"), (300, 300, 60), folder_bar=False)
         self.tree.bind("<Double-1>", self.rename_folder)
-        self.tree.bind("<Delete>", self.drop_selected)
-        self.tree.bind("<BackSpace>", self.drop_selected)  # the Mac "delete" key
+        self.bind_list_keys()
 
     def apply_workflow(self, wf):
         """Fill the Group by box with the Workflow's starting values."""
@@ -2942,6 +2992,7 @@ class DuplicatesTab(Tab):
                           ("what", "place"), ("File", "What happens", "Location"), (280, 220, 260))
         self.short_hint = self.long_hint  # (the base class shortens hints that mention Select)
         self.tree.bind("<Double-1>", self.pick_keeper)
+        self.bind_list_keys()
 
     def after_load(self):
         self.picker.set_count(len(self.items))
@@ -2975,6 +3026,21 @@ class DuplicatesTab(Tab):
         self.groups = result["groups"]
         self.scanning = None
         self.refresh()
+
+    def remove_items(self, paths):
+        """Take files off the list without scanning again: the groups only lose those files."""
+        if not paths or self.scanning is not None:
+            return
+        gone = set(paths)
+        self.items = [p for p in self.items if p not in gone]
+        self.groups = [(k, [p for p in ps if p not in gone]) for k, ps in self.groups]
+        self.groups = [(k, ps) for k, ps in self.groups if len(ps) > 1]
+        self.keep = {k: v for k, v in self.keep.items() if v in self.items}
+        self.picker.set_count(len(self.items))
+        self.refresh()
+        n = len(paths)
+        self.app.status.config(text=f"Removed {n} {'file' if n == 1 else 'files'} from the list. "
+                                    "Nothing was deleted.", style="Muted.TLabel")
 
     def keeper(self, key, paths):
         k = self.keep.get(key)
