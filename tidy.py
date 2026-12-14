@@ -3087,10 +3087,12 @@ class App(tk.Tk):
         # Switching just brings the finished page to the front, so nothing has to redraw piece by piece.
         tabbar = self.tabbar = ttk.Frame(self, padding=(16, 0, 16, 0))
         tabbar.pack(fill="x")
+        # Only the page you see follows the window while you resize it; the hidden ones catch up
+        # when you open them. (Resizing all five pages at once is what made dragging the edge laggy.)
         stack = self.stack = ttk.Frame(self)
         stack.pack(fill="both", expand=True, padx=16)
-        stack.rowconfigure(0, weight=1)
-        stack.columnconfigure(0, weight=1)
+        self.page_sizes = {}
+        stack.bind("<Configure>", lambda _e: self.fit_page(self.shown_page()))
 
         self.files_tab = RenameFilesTab(stack, self)
         self.folders_tab = RenameFoldersTab(stack, self)
@@ -3103,7 +3105,7 @@ class App(tk.Tk):
                                    command=self.show_home)
         self.home_btn.pack(side="left", padx=(0, 4))
         for i, (page, label) in enumerate(zip(self.tabs, TAB_NAMES)):
-            page.grid(row=0, column=0, sticky="nsew")
+            page.place(x=0, y=0)
             b = ttk.Button(tabbar, text=label, style="Tab.TButton", takefocus=False, width=0,
                            command=lambda i=i: self.show_tab(i))
             b.pack(side="left", padx=(0, 4))
@@ -3120,7 +3122,7 @@ class App(tk.Tk):
         ttk.Label(self.layout_box, text="Layout", style="Muted.TLabel").pack(side="right", padx=(0, 6))
         self.mark_layout()
         self.home = HomePage(stack, self)
-        self.home.grid(row=0, column=0, sticky="nsew")
+        self.home.place(x=0, y=0)
         self.current = 0
         self.home_showing = False
         self.show_tab(0)
@@ -3337,8 +3339,19 @@ class App(tk.Tk):
                  for key, label in (("system", "System"), ("light", "Light"), ("grey", "Deep Slate"), ("dark", "Dark"))]
         PopupMenu(self.theme_btn, items, width=170)
 
+    def shown_page(self):
+        return self.home if getattr(self, "home_showing", True) else self.current_tab()
+
+    def fit_page(self, page):
+        """Make a page fill the space under the tabs (it only changes if the window size changed)."""
+        size = (self.stack.winfo_width(), self.stack.winfo_height())
+        if size[0] > 1 and self.page_sizes.get(page) != size:
+            self.page_sizes[page] = size
+            page.place_configure(width=size[0], height=size[1])
+
     def show_home(self):
         self.home_showing = True
+        self.fit_page(self.home)
         self.home.tkraise()
         self.layout_box.pack_forget()
         self.home_btn.state(["selected"])
@@ -3359,6 +3372,7 @@ class App(tk.Tk):
         self.tabs[i].arrange(self.layout_mode)  # catch up on a layout switch made on another page
         self.current = i
         self.tabs[i].refresh_if_changed()  # update the list before the page is shown, not after
+        self.fit_page(self.tabs[i])  # catch up on a resize made while it was hidden
         self.tabs[i].tkraise()
         for j, b in enumerate(self.tab_btns):
             b.state(["selected"] if j == i else ["!selected"])

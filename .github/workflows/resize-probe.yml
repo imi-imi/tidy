@@ -1,0 +1,22 @@
+# TEMPORARY: times window resizing on Windows (main vs this branch). Removed before merge.
+name: Resize probe
+on:
+  push:
+    branches: [claude/project-thread-8uc4fy]
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {ref: main, path: base}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Before (main)
+        run: |
+          python .github/probe/resize_probe.py base
+          python .github/probe/resize_probe.py base
+      - name: After (this branch)
+        run: |
+          python .github/probe/resize_probe.py .
+          python .github/probe/resize_probe.py .
