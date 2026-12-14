@@ -1317,8 +1317,6 @@ def set_theme(root, mode):
     s.configure("TFrame", background=C["bg"])
     s.configure("Card.TFrame", background=C["bg"])        # rounded panel sits on the window color
     s.configure("CardIn.TFrame", background=C["card"])
-    # Rounded popups: on a Mac the panel itself must be see-through too, or its window color fills the corners
-    s.configure("Popup.TFrame", background="systemTransparent" if IS_MAC else C["bg"])
     s.configure("TLabel", background=C["bg"], foreground=C["text"])
     s.configure("Card.TLabel", background=C["card"], foreground=C["text"])
     s.configure("CardTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, pt(11), "bold"))
