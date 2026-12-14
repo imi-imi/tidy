@@ -1393,8 +1393,10 @@ class PopupMenu(tk.Toplevel):
 
 
 class TextSizeSlider:
-    """The Aa popup's slider: one line for each 10% step from 80% to 150%, labelled with its percentage.
+    """The Aa popup's slider: one line for each 10% step from 80% to 150%; the chosen step shows its percentage.
     100% is the size recommended for the screen. The text in tidy changes while you move it."""
+
+    LABELS = ()  # steps that always show their percentage; Rhea chose: only the step you're on shows one
 
     def __init__(self, box, app):
         self.app, F = app, app.F
@@ -1475,6 +1477,8 @@ class TextSizeSlider:
             tall = 4 if p == DEFAULT_TEXT_PERCENT else 0  # the recommended size gets a longer line
             cv.create_line(x, ty + 11, x, ty + 17 + tall, width=2,
                            fill=C["accent"] if i <= i_now else C["muted"])
+            if p not in self.LABELS and not here:
+                continue
             cv.create_text(x, ty + 25, text=f"{p}%", anchor="n", fill=C["text"] if here else C["muted"],
                            font=(F, pt(7), "bold") if here else (F, pt(7)))
         cv.create_image(xv, ty, image=self.app.round_imgs["knob_h" if self.hover else "knob"])
