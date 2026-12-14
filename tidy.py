@@ -509,6 +509,28 @@ def parse_type_prefixes(text):
     return out
 
 
+# Prefix by type's dropdown (3D Art): each prefix and the file types you can tick for it
+TYPE_PREFIX_CHOICES = (
+    ("SM_", "Meshes", (".fbx", ".obj", ".blend", ".ma", ".mb", ".max", ".gltf", ".glb", ".usd", ".abc")),
+    ("T_", "Textures", (".png", ".tga", ".exr", ".tif", ".jpg", ".psd")),
+    ("M_", "Materials", (".mat", ".sbsar")),
+)
+
+
+def join_type_prefixes(mapping):
+    """{'.fbx': 'SM_', '.png': 'T_'} -> 'SM_ .fbx, T_ .png' (the text kept in presets), prefixes in menu order."""
+    order = [p for p, _w, _e in TYPE_PREFIX_CHOICES]
+    groups = {}
+    for ext, p in mapping.items():
+        groups.setdefault(p, []).append(ext)
+    known = {e: i for _p, _w, exts in TYPE_PREFIX_CHOICES for i, e in enumerate(exts)}
+    out = []
+    for p in sorted(groups, key=lambda p: (order.index(p) if p in order else len(order), p)):
+        exts = sorted(groups[p], key=lambda e: (known.get(e, 99), e))
+        out.append(p + " " + " ".join(exts))
+    return ", ".join(out)
+
+
 def file_date(path):
     """The file's last-modified date as 2026-03-14 (cameras and recorders set it when the file is made)."""
     try:
@@ -1747,6 +1769,9 @@ class RuleBox:
             self.update_all_row()
             for k in ("all", "num", "order"):
                 self.vars[k].trace_add("write", lambda *_: self.update_all_row())
+        if show_types:
+            self.update_types_row()
+            self.vars["types"].trace_add("write", lambda *_: self.update_types_row())
         if self.show_date:
             self.mark_date_from()
             self.update_date_row()
@@ -1761,45 +1786,54 @@ class RuleBox:
         body.master.pack_forget()
         head = body.master.winfo_children()[0]  # the title row: Presets sits right beside the title
         width = 12 if columns else 14
-        made = {"find": [], "all_btn": None, "find_head": None}
+        made = {"find": [], "all_btn": None, "find_head": None, "types_btn": None, "types_row": []}
         notes = dict(self.notes)
         if show_types:
-            notes["types"] = ("Each file type gets its own prefix:\nSM_ .fbx .obj, T_ .png .tga\n"
-                              "Files that already start with it are skipped.")
+            notes["types"] = "Pick which file types get SM_, T_ or M_.\nFiles that already start with it are skipped."
 
         def group(where, heading, rows):
-            """A heading, then label + box rows. rows: (label, var key) or (label, widget maker)."""
+            """A heading, then label + box rows. rows: (label, var key) or (label, var key, widget maker)."""
             head = ttk.Label(where, text=heading, style="CardSection.TLabel")
             head.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 1))
             if heading == FIND_HEADING:
                 made["find_head"] = head
             r = 0
-            for label, what in rows:
+            for label, key, *maker in rows:
                 r += 1
                 lab = ttk.Label(where, text=label, style="Card.TLabel")
                 lab.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=2)
-                if isinstance(what, str):
-                    w = ttk.Entry(where, textvariable=self.vars[what], width=width)
-                    w.grid(row=r, column=1, sticky="we", pady=2)
-                    if what in ("find", "repl"):
-                        made["find"] += [lab, w]
+                if maker:
+                    w = maker[0](where)
+                    w.grid(row=r, column=1, sticky="w", pady=2)
                 else:
-                    what(where).grid(row=r, column=1, sticky="w", pady=2)
-                if isinstance(what, str) and notes.get(what):  # a short note right under its own box
+                    w = ttk.Entry(where, textvariable=self.vars[key], width=width)
+                    w.grid(row=r, column=1, sticky="we", pady=2)
+                    if key in ("find", "repl"):
+                        made["find"] += [lab, w]
+                row_widgets = [lab, w]
+                if notes.get(key):  # a short note right under its own box
                     r += 1
-                    ttk.Label(where, text=notes[what], style="CardHint.TLabel", justify="left",
-                              wraplength=300).grid(row=r, column=0, columnspan=2, sticky="w", pady=(0, 4))
+                    note = ttk.Label(where, text=notes[key], style="CardHint.TLabel", justify="left", wraplength=300)
+                    note.grid(row=r, column=0, columnspan=2, sticky="w", pady=(0, 4))
+                    row_widgets.append(note)
+                if key == "types":
+                    made["types_row"] = row_widgets  # shown only in the 3D Art Workflow (or once it's set)
             where.columnconfigure(1, weight=1)
+
+        def types_btn(where):
+            b = ttk.Button(where, style="Ghost.TButton", command=lambda: self.show_types(b))
+            made["types_btn"] = b
+            return b
 
         def numbers_btn(where):
             b = ttk.Button(where, style="Ghost.TButton", command=lambda: self.show_numbers(b))
             made["all_btn"] = b
             return b
 
-        add_rows = [("Add prefix", "pre"), ("Add suffix", "suf")] + ([("Prefix by type", "types")] if show_types else [])
+        add_rows = [("Add prefix", "pre"), ("Add suffix", "suf")] + ([("Prefix by type", "types", types_btn)] if show_types else [])
         groups = [("Add to the name", add_rows), (FIND_HEADING, [("Find", "find"), ("Replace with", "repl")])]
         if show_all:
-            groups.append(("Rename all", [("New name", "all"), ("Numbers", numbers_btn)]))
+            groups.append(("Rename all", [("New name", "all"), ("Numbers", "num", numbers_btn)]))
         preset_btn = ttk.Button(head, text="Presets  ▾", style="Small.TButton", command=self.show_presets)
         preset_btn.pack(side="left", padx=(12, 0))
         clear_btn = ttk.Button(head, text="Clear", width=6, style="Ghost.TButton", command=self.clear)
@@ -1856,7 +1890,8 @@ class RuleBox:
         for w in date_toggle:
             w.grid_remove()  # update_date_row shows it when it's needed
         return {"outer": body.master, "body": body, "preset_btn": preset_btn, "clear_btn": clear_btn,
-                "date_row": date_row, "date_toggle": date_toggle, "find": made["find"], "find_head": made["find_head"], "all_btn": made["all_btn"]}
+                "date_row": date_row, "date_toggle": date_toggle, "find": made["find"], "find_head": made["find_head"], "all_btn": made["all_btn"],
+                "types_btn": made["types_btn"], "types_row": made["types_row"]}
 
     # ---- Rename all: the number style and order, and Find & replace turning off while it's used
     def update_all_row(self):
@@ -1890,6 +1925,46 @@ class RuleBox:
         for c in self.cards.values():
             if c["date_row"]:
                 c["date_row"][1].config(text=f"{label}  ▾")
+
+    # ---- Prefix by type: a dropdown of common 3D file types, ticked per prefix (SM_, T_, M_)
+    def update_types_row(self):
+        """Show Prefix by type in the 3D Art Workflow, or once something is picked (e.g. from a preset)."""
+        app = self.preset_btn.winfo_toplevel()
+        text = self.vars["types"].get()
+        show = getattr(app, "workflow", None) == "3d" or bool(text.strip())
+        used = list(dict.fromkeys(parse_type_prefixes(text).values()))
+        label = (", ".join(used) if used else "Choose file types") + "  ▾"
+        for c in self.cards.values():
+            c["types_btn"].config(text=label)
+            for w in c["types_row"]:
+                w.grid() if show else w.grid_remove()
+
+    def show_types(self, btn):
+        PopupMenu(btn, [], width=300, footer=("Clear all", lambda: self.vars["types"].set("")),
+                  build=lambda box: self.build_types(box))
+
+    def build_types(self, box):
+        """In the dropdown: each prefix, then its file types as tick boxes, a few per line."""
+        F = self.preset_btn.winfo_toplevel().F
+        on = parse_type_prefixes(self.vars["types"].get())
+        for prefix, what, exts in TYPE_PREFIX_CHOICES:
+            tk.Label(box, text=f"{prefix}   {what}", anchor="w", bg=C["card"], fg=C["text"],
+                     font=(F, pt(10), "bold"), padx=10).pack(fill="x", pady=(8, 2))
+            grid = tk.Frame(box, bg=C["card"])
+            grid.pack(fill="x", padx=(22, 10))
+            for i, ext in enumerate(exts):
+                v = tk.BooleanVar(value=on.get(ext) == prefix)
+                ttk.Checkbutton(grid, text=ext, variable=v,
+                                command=lambda p=prefix, e=ext, v=v: self.toggle_type(p, e, v.get())).grid(
+                    row=i // 4, column=i % 4, sticky="w", padx=(0, 12))
+
+    def toggle_type(self, prefix, ext, on):
+        mapping = parse_type_prefixes(self.vars["types"].get())
+        if on:
+            mapping[ext] = prefix
+        else:
+            mapping.pop(ext, None)
+        self.vars["types"].set(join_type_prefixes(mapping))
 
     def update_date_row(self):
         """Show "Date from" in the Photography Workflow, or whenever a box has {date} in it."""

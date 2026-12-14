@@ -466,6 +466,21 @@ class DateTakenTests(unittest.TestCase):
         modified = tidy.time.strftime("%Y-%m-%d", tidy.time.localtime(1773489600))
         self.assertEqual(tidy.rename_file("clip.mov", rules(pre="{date}_"), p, "taken"), f"{modified}_clip.mov")
 
+class TypeDropdownTests(unittest.TestCase):
+    def test_ticks_round_trip_as_preset_text(self):
+        m = {".png": "T_", ".fbx": "SM_", ".obj": "SM_", ".sbsar": "M_"}
+        text = tidy.join_type_prefixes(m)
+        self.assertEqual(text, "SM_ .fbx .obj, T_ .png, M_ .sbsar")
+        self.assertEqual(tidy.parse_type_prefixes(text), m)
+
+    def test_typed_prefixes_are_kept(self):
+        m = tidy.parse_type_prefixes("SK_ .fbx, T_ .png")
+        self.assertEqual(tidy.join_type_prefixes(m), "T_ .png, SK_ .fbx")
+
+    def test_none_ticked_is_off(self):
+        self.assertEqual(tidy.join_type_prefixes({}), "")
+
+
 class RenameAllTests(unittest.TestCase):
     """Rename all: every name becomes one base name plus a number."""
     setUp, tearDown = DateTakenTests.setUp, DateTakenTests.tearDown
