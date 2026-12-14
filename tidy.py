@@ -3405,7 +3405,7 @@ class App(tk.Tk):
         # of the drag is what made resizing lag on Windows.
         self.body = ttk.Frame(self)
         self._fit_job = None
-        self.bind("<Configure>", self.on_window_resize, add="+")
+        self.bind_class("TidyWindow", "<Configure>", self.on_window_resize, add="+")  # the window only, not every widget
 
         head = ttk.Frame(self, padding=(22, 16, 22, 6))
         head.pack(in_=self.body, fill="x")
@@ -3757,7 +3757,7 @@ class App(tk.Tk):
 
     def on_window_resize(self, e):
         """While you drag the window edge, everything holds still; it fills the new size once you pause."""
-        if e.widget is not self:  # a <Configure> on the window also fires for every widget inside it
+        if e.widget is not self:
             return
         if self._fit_job:
             self.after_cancel(self._fit_job)
