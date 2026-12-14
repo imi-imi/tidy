@@ -1418,6 +1418,29 @@ def card(parent, title=None, hint=None, **pack):
     return inner
 
 
+def popup_panel(win, expand=False):
+    """The rounded panel a borderless popup is drawn on. Returns the frame to put its content in.
+    Windows: a rounded image whose corners are a key color the window makes see-through.
+    Mac: images don't show on a see-through window, so the panel is a drawn rounded shape instead."""
+    if not IS_MAC:
+        panel = ttk.Frame(win, style="Popup.TFrame", padding=7)
+        panel.pack(fill="both", expand=expand)
+        return panel
+    cv = tk.Canvas(win, bg="systemTransparent", highlightthickness=0, bd=0)
+    cv.pack(fill="both", expand=expand)
+    inner = ttk.Frame(cv, style="CardIn.TFrame")
+    inner.pack(fill="both", expand=True, padx=7, pady=7)
+
+    def draw(_e=None):
+        w, h, r = cv.winfo_width() - 1, cv.winfo_height() - 1, 20  # a smoothed 20 looks like a 10px corner
+        pts = [r, 0, w - r, 0, w, 0, w, r, w, h - r, w, h, w - r, h, r, h, 0, h, 0, h - r, 0, r, 0, 0]
+        cv.delete("panel")
+        cv.create_polygon(pts, smooth=True, fill=C["card"], outline=C["border"], tags="panel")
+
+    cv.bind("<Configure>", draw)
+    return inner
+
+
 def round_corners(win):
     """Windows 11: ask Windows to round the corners of a small popup window. Ignored elsewhere."""
     if os.name != "nt":
@@ -1460,8 +1483,7 @@ class PopupMenu(tk.Toplevel):
         except tk.TclError:
             pass
         F = anchor.winfo_toplevel().F
-        panel = ttk.Frame(self, style="Popup.TFrame", padding=7)
-        panel.pack(fill="both")
+        panel = popup_panel(self)
         box = tk.Frame(panel, bg=C["card"])
         box.pack(fill="both")
 
@@ -2050,8 +2072,7 @@ class UpdateDialog(tk.Toplevel):
                 self.configure(bg="systemTransparent")
         except tk.TclError:
             pass
-        panel = ttk.Frame(self, style="Popup.TFrame", padding=7)
-        panel.pack(fill="both", expand=True)
+        panel = popup_panel(self, expand=True)
         body = ttk.Frame(panel, style="CardIn.TFrame", padding=(24, 20))
         body.pack(fill="both", expand=True)
         ttk.Label(body, text="⬆  New version", style="Badge.TLabel").pack(anchor="w")
