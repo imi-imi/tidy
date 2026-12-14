@@ -48,7 +48,9 @@ cliclick "c:${T% *},${T#* }"; shot "About closed with red button"
 check_tabs "after About red button"
 click "Rename Files"; sleep 0.5; p=$(xy "Add prefix"); cliclick "c:$((${p%,*}+150)),${p#*,}" t:"T_"; click "Presets"; shot "presets menu"
 click "＋  Save"; shot "save preset dialog"
-cliclick t:"probe"; cliclick kp:return; shot "saved preset"
+sleep 1; cliclick t:"probe"; sleep 0.5; cliclick kp:return; shot "Return in save preset"
+SHOTS=1 shot "after Return"
+click "OK"; shot "clicked OK"
 check_tabs "after Save preset"
 click "Presets"; sleep 1; click "＋  Save"; sleep 1.5; cliclick kp:esc; shot "save preset cancelled"
 check_tabs "after Save preset cancel"
@@ -79,5 +81,5 @@ p=$(xy "Home"); cliclick "c:$p"; SHOTS=1 shot "clicked main window with About op
 click "Close"; check_tabs "after About app switch"
 SHOTS=1 shot "final"
 echo "=== app log"; cat $OUT/app.log
-echo "=== beat log"; grep -v "gap=0.[0-3]" $OUT/beat.log | tail -150
+echo "=== beat log"; grep -v "gap=0.[0-3]" $OUT/beat.log | tail -250
 kill $PID

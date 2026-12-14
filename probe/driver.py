@@ -76,5 +76,7 @@ def beat():
     app.after(200, beat)
 
 
+app.bind_all("<KeyPress>", lambda e: log.write(f"KEY {e.keysym} on {e.widget}\n"), add="+")
+app.bind_all("<ButtonPress>", lambda e: log.write(f"CLICK on {e.widget}\n"), add="+")
 app.after(200, beat)
 app.mainloop()
