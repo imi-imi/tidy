@@ -1407,8 +1407,9 @@ def wrap_to_width(label):
     """Wrap a label's text at its real width, so a narrower window gets more lines instead of cut-off words.
     The label must be stretched across its space (fill="x" or sticky="we"); its wraplength is only the start."""
     def fit(e):
-        if e.width > 20 and abs(int(str(label.cget("wraplength")) or 0) - e.width) > 2:
-            label.configure(wraplength=e.width)
+        want = e.width - 8  # a little less than the width: the label keeps a few pixels around its text
+        if want > 20 and abs(int(str(label.cget("wraplength")) or 0) - want) > 2:
+            label.configure(wraplength=want)
     label.bind("<Configure>", fit, add="+")
     return label
 
