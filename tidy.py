@@ -1821,12 +1821,12 @@ class RuleBox:
             where.columnconfigure(1, weight=1)
 
         def types_btn(where):
-            b = ttk.Button(where, style="Ghost.TButton", command=lambda: self.show_types(b))
+            b = ttk.Button(where, style="Small.TButton", command=lambda: self.show_types(b))
             made["types_btn"] = b
             return b
 
         def numbers_btn(where):
-            b = ttk.Button(where, style="Ghost.TButton", command=lambda: self.show_numbers(b))
+            b = ttk.Button(where, style="Small.TButton", command=lambda: self.show_numbers(b))
             made["all_btn"] = b
             return b
 
@@ -1933,7 +1933,7 @@ class RuleBox:
         text = self.vars["types"].get()
         show = getattr(app, "workflow", None) == "3d" or bool(text.strip())
         used = list(dict.fromkeys(parse_type_prefixes(text).values()))
-        label = (", ".join(used) if used else "Choose file types") + "  ▾"
+        label = (", ".join(used) if used else "Select") + "  ▾"
         for c in self.cards.values():
             c["types_btn"].config(text=label)
             for w in c["types_row"]:
