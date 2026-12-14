@@ -7,7 +7,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [main]
+        ref: [fix/mac-freeze-2]
+        script: [run.sh, stress.sh]
 
 
     runs-on: macos-latest
@@ -19,5 +20,5 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install --quiet tkinterdnd2 certifi pillow pyobjc-framework-Quartz && brew install cliclick
       - run: python -c "import tkinter;print(tkinter.Tcl().eval('info patchlevel'))"; sw_vers
-      - run: bash probe/real.sh
+      - run: D=0.4 bash probe/${{ matrix.script }}
         timeout-minutes: 10
