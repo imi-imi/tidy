@@ -763,13 +763,19 @@ def is_big_job(count, size):
     return count >= BIG_JOB_FILES or size >= BIG_JOB_BYTES
 
 
-def big_job_note(verb, count, size, word="files"):
-    """The warning added to the Confirm box before a big job ("" for small ones)."""
-    if not is_big_job(count, size):
-        return ""
-    what = f"{count:,} {word}" + (f" ({gigabytes(size)})" if size else "")
-    return (f"\n\n⚠  This is a big job: tidy will {verb} {what}. It may take a while.\n"
-            "You can press Cancel at the bottom any time. tidy stops between files, so nothing is left half done.")
+def job_stats(count, size, word="files"):
+    """The big numbers on a big-job prompt: how many, and how many gigabytes."""
+    stats = [(f"{count:,}", word)]
+    if size:
+        stats.append((gigabytes(size), "in total"))
+    return stats
+
+
+def big_job_prompt(app, title, count, size, word, go_text, extra=""):
+    note = ("This may take a while. You can press Cancel at the bottom any time: tidy stops between files, "
+            "so nothing is left half done.")
+    return ask_prompt(app, "⚠  Big job", title, job_stats(count, size, word), (extra + "\n\n" if extra else "") + note,
+                      (("Not now", False), (go_text, True)), cancel_value=False)
 
 
 def copy_file(src, dst, stop=None):
@@ -1466,6 +1472,10 @@ def set_theme(root, mode):
     s.configure("Tagline.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(9), "bold"))
     s.configure("AboutTagline.TLabel", background=C["card"], foreground=C["accent2"], font=(F, pt(10), "bold"))
     s.configure("Badge.TLabel", background=C["card"], foreground=C["on_accent"], font=(F, pt(9), "bold"), padding=(12, 4))
+    s.configure("PromptTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, pt(14), "bold"))
+    s.configure("PromptNote.TLabel", background=C["card"], foreground=C["muted"], font=(F, pt(10)))
+    s.configure("StatNum.TLabel", background=C["card"], foreground=C["text"], font=(F, pt(20), "bold"))
+    s.configure("StatLine.TFrame", background=C["border"])
     s.configure("Pill.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, pt(9), "bold"), padding=(12, 5))
     s.configure("Summary.TLabel", background=C["bg"], foreground=C["muted"], font=(F, fs(10)))
     s.configure("Warn.TLabel", background=C["bg"], foreground=C["red"], font=(F, fs(10)))
@@ -2352,6 +2362,107 @@ class UpdateDialog(tk.Toplevel):
         self.close()
 
 
+class Prompt(tk.Toplevel):
+    """A question in tidy's own rounded style over the dimmed window, like the update prompt (the system
+    message box looks out of place). Shows a badge, a title, big numbers (like "1,500 files" and "18.3 GB")
+    and a short note. ask() waits for a button and returns its value (cancel_value on Escape)."""
+
+    def __init__(self, app, badge, title, stats=(), note="", buttons=(("OK", True),), cancel_value=None):
+        super().__init__(app)
+        self.app, self.result, self.cancel_value = app, cancel_value, cancel_value
+        self.withdraw()
+        self.scrim = tk.Toplevel(app)
+        self.scrim.overrideredirect(True)
+        if IS_MAC:  # keep the dim layer and the prompt above tidy's window, never hidden behind it
+            self.scrim.transient(app)
+            self.transient(app)
+        self.scrim.configure(bg="#000000")
+        try:
+            self.scrim.attributes("-alpha", 0.45)
+        except tk.TclError:
+            pass
+        self.overrideredirect(True)
+        key = key_color(C["bg"])
+        self.configure(bg=key)
+        try:  # see-through corners around the rounded panel
+            if os.name == "nt":
+                self.wm_attributes("-transparentcolor", key)
+            elif IS_MAC:
+                self.wm_attributes("-transparent", True)
+                self.configure(bg="systemTransparent")
+        except tk.TclError:
+            pass
+        panel = popup_panel(self, expand=True)
+        body = ttk.Frame(panel, style="CardIn.TFrame", padding=(26, 22))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=badge, style="Badge.TLabel").pack(anchor="w")
+        ttk.Label(body, text=title, style="PromptTitle.TLabel", wraplength=420, justify="left").pack(anchor="w", pady=(14, 0))
+        if stats:  # big numbers side by side, each with a small word under it
+            row = ttk.Frame(body, style="CardIn.TFrame")
+            row.pack(anchor="w", pady=(16, 0))
+            for i, (num, word) in enumerate(stats):
+                if i:
+                    ttk.Frame(row, style="StatLine.TFrame", width=1).pack(side="left", fill="y", padx=22)
+                box = ttk.Frame(row, style="CardIn.TFrame")
+                box.pack(side="left")
+                ttk.Label(box, text=num, style="StatNum.TLabel").pack(anchor="w")
+                ttk.Label(box, text=word, style="CardHint.TLabel").pack(anchor="w")
+        if note:
+            ttk.Label(body, text=note, style="PromptNote.TLabel", wraplength=420, justify="left").pack(
+                anchor="w", pady=(16, 0))
+        btns = ttk.Frame(body, style="CardIn.TFrame")
+        btns.pack(fill="x", pady=(22, 0))
+        for i, (text, value) in enumerate(reversed(buttons)):  # the last one is the main button, at the right
+            ttk.Button(btns, text=text, style="CardAccent.TButton" if i == 0 else "Card.TButton",
+                       command=lambda v=value: self.close(v)).pack(side="right", padx=(0 if i == 0 else 0, 0 if i == 0 else 8))
+        self.main_value = buttons[-1][1]
+        self.bind("<Escape>", lambda _e: self.close(self.cancel_value))
+        self.bind("<Return>", lambda _e: self.close(self.main_value))
+        self._follow = app.bind("<Configure>", lambda _e: self.place_over_app(), add="+")
+        self.place_over_app()
+        self.scrim.deiconify()
+        self.deiconify()
+        round_corners(self)
+        self.lift()
+        self.focus_force()
+        if IS_MAC:  # never grab a borderless window on a Mac (it can slip behind tidy and freeze it)
+            app.close_on_outside_click(self, lambda: self.close(self.cancel_value), self.place_over_app)
+        else:
+            self.grab_set()
+
+    def place_over_app(self):
+        app = self.app
+        x, y, w, h = app.winfo_rootx(), app.winfo_rooty(), app.winfo_width(), app.winfo_height()
+        self.scrim.geometry(f"{w}x{h}+{x}+{y}")
+        self.update_idletasks()
+        pw, ph = self.winfo_reqwidth(), self.winfo_reqheight()
+        self.geometry(f"{pw}x{ph}+{x + (w - pw) // 2}+{y + max(0, (h - ph) // 3)}")
+        self.scrim.lift()
+        self.lift()
+
+    def close(self, value):
+        if not self.winfo_exists():
+            return
+        self.result = value
+        try:
+            self.app.unbind("<Configure>", self._follow)
+            self.grab_release()
+        except tk.TclError:
+            pass
+        if IS_MAC and (self.app._outside or (None,))[0] is self:
+            self.app._outside = None
+        self.scrim.destroy()
+        self.destroy()
+
+    def ask(self):
+        self.wait_window(self)
+        return self.result
+
+
+def ask_prompt(app, *args, **kw):
+    return Prompt(app, *args, **kw).ask()
+
+
 class AboutDialog(tk.Toplevel):
     """Small themed 'About tidy' window."""
 
@@ -2743,13 +2854,16 @@ class Tab(ttk.Frame):
     item_word = "files"
 
     def confirm(self):
-        return self.ask(f"Rename {len(self.plan)} items?" + clash_note(self.clashes), "rename")
+        n = len(self.plan)
+        return self.ask(f"Rename {n:,} {self.item_word[:-1] if n == 1 else self.item_word}?" + clash_note(self.clashes), "rename")
 
     def ask(self, text, verb):
         """The Confirm box. A big job gets a warning with how many files and gigabytes it goes through."""
         count, size = job_size([src for src, _dst in self.plan])
-        note = big_job_note(verb, count, size, self.item_word)
-        return messagebox.askyesno("Confirm", text + note, icon="warning" if note else "question")
+        if not is_big_job(count, size):
+            return messagebox.askyesno("Confirm", text)
+        return big_job_prompt(self.app, text.split("\n")[0], count, size, self.item_word, f"{verb.capitalize()} {self.item_word}",
+                              extra=clash_note(self.clashes).strip())
 
     def copying(self):
         return False
@@ -3049,7 +3163,9 @@ class CreateFoldersTab(Tab):
     def confirm(self):
         verb = "Copy" if self.copying() else "Move"
         folders = len({os.path.dirname(d) for _, d in self.plan})
-        return self.ask(f"{verb} {len(self.plan)} files into {folders} folders?" + clash_note(self.clashes), verb.lower())
+        n = len(self.plan)
+        return self.ask(f"{verb} {n:,} {'file' if n == 1 else 'files'} into {folders} {'folder' if folders == 1 else 'folders'}?"
+                        + clash_note(self.clashes), verb.lower())
 
 
 # ---------------------------------------------------------------- tab 4: find duplicates
@@ -3144,13 +3260,12 @@ class DuplicatesTab(Tab):
                 self.refresh()
                 self.show_scan_btn("start")
                 n = len(self.items)
-                if not messagebox.askyesno(
-                        "Big scan",
-                        f"You loaded {n:,} files. {files:,} of them share a size with another file, so tidy has to "
-                        f"read through them to compare their contents:\n\n"
-                        f"      {files:,} files  ·  {gigabytes(size)} to read\n\n"
-                        "This may take a while. Nothing is changed while it looks, and you can press Stop scan "
-                        "at any time.\n\nStart the scan now?", icon="warning"):
+                if not ask_prompt(self.app, "⚠  Big scan", f"Read through {files:,} files to find copies?",
+                                  [(f"{files:,}", "files to read"), (gigabytes(size), "in total")],
+                                  f"Of the {n:,} files loaded, these share a size with another file, so tidy reads "
+                                  "them to compare. It may take a while. Nothing changes while it looks, and Stop scan "
+                                  "ends it any time.", (("Not now", False), ("Start scan", True)),
+                                  cancel_value=False):
                     return  # stays paused: Start scan at the bottom starts it later
                 if scan_id != self._scan_id:
                     return
@@ -3185,10 +3300,10 @@ class DuplicatesTab(Tab):
             self.scan_btn.pack_forget()
             return
         if what == "stop":
-            self.scan_btn.config(text="■  Stop scan", command=self.stop_scan)
+            self.scan_btn.config(text="Stop scan", command=self.stop_scan)
         else:
-            self.scan_btn.config(text="▶  Start scan", command=lambda: self.start_scan(confirmed=True))
-        self.scan_btn.pack(side="right", padx=(0, 10), before=self.go_btn)
+            self.scan_btn.config(text="Start scan", command=lambda: self.start_scan(confirmed=True))
+        self.scan_btn.pack(side="right", padx=(0, 10), after=self.go_btn)
 
     def keeper(self, key, paths):
         k = self.keep.get(key)
@@ -3210,7 +3325,7 @@ class DuplicatesTab(Tab):
         if self.held:
             h = self.held
             if h["why"] == "big":
-                lines = ("Big scan: not started yet.", "Press  ▶ Start scan  when ready.")
+                lines = ("Big scan: not started yet.", "Press Start scan when ready.")
                 self.set_summary(f"{h['files']:,} files  ·  {gigabytes(h['size'])} to read")
             else:
                 lines = ("Scan stopped.", "Nothing was changed.")
@@ -3278,7 +3393,7 @@ class DuplicatesTab(Tab):
             return
         self.refresh()
         if self.held:
-            messagebox.showinfo("Scan first", "Press  ▶ Start scan  first, so tidy can find the duplicates.")
+            messagebox.showinfo("Scan first", "Press Start scan first, so tidy can find the duplicates.")
             return
         if not self.extras:
             messagebox.showinfo("Nothing to do", "No duplicates to clean up. Load files or a folder first.")
@@ -3287,15 +3402,18 @@ class DuplicatesTab(Tab):
             return
         n = len(self.extras)
         copies = f"{n} extra {'copy' if n == 1 else 'copies'}"
-        note = big_job_note("move", *job_size(self.extras))
-        icon = "warning" if note else "question"
+        count, size = job_size(self.extras)
+        big = is_big_job(count, size)
         if self.rules.where.get() == "folder":
-            if messagebox.askyesno("Confirm", f"Move {copies} into a Duplicates folder?" + note, icon=icon):
+            title = f"Move {copies} into a Duplicates folder?"
+            if (big_job_prompt(self.app, title, count, size, "copies", "Move copies") if big
+                    else messagebox.askyesno("Confirm", title)):
                 self.app.execute(self.plan, on_done=self.after_run)
             return
-        if not messagebox.askyesno("Confirm", f"Move {copies} to the {TRASH_NAME}?\n\n"
-                                              f"You can put them back from the {TRASH_NAME} if you need them." + note,
-                             icon=icon):
+        title = f"Move {copies} to the {TRASH_NAME}?"
+        back = f"You can put them back from the {TRASH_NAME} if you need them."
+        if not (big_job_prompt(self.app, title, count, size, "copies", f"Move to {TRASH_NAME}", extra=back) if big
+                else messagebox.askyesno("Confirm", f"{title}\n\n{back}")):
             return
         extras = list(self.extras)
 
@@ -3323,11 +3441,16 @@ class DuplicatesTab(Tab):
         if stopped:
             msg = (f"Stopped. {len(done)} {word(len(done))} moved to the {TRASH_NAME}. "
                    f"The other {len(self.extras) - len(done)} weren't touched.")
+            left = len(self.extras) - len(done)
+            ask_prompt(self.app, "■  Stopped", "Stopped safely", [(f"{len(done):,}", f"moved to the {TRASH_NAME}"),
+                                                                    (f"{left:,}", "not touched")],
+                       f"Nothing was left half done. You can get the moved ones back from the {TRASH_NAME}."
+                       + (f"\n\n{len(errors)} couldn't be moved." if errors else ""), (("OK", True),))
         else:
             msg = f"Done. {len(done)} {word(len(done))} moved to the {TRASH_NAME}."
-        if errors:
-            msg += f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15])
-        messagebox.showinfo("Stopped" if stopped else "Finished", msg)
+            if errors:
+                msg += f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15])
+            messagebox.showinfo("Finished", msg)
         self.app.status.config(text=("■  " if stopped else "✓  ") + msg.splitlines()[0],
                                style="Done.TLabel" if done and not stopped else "Muted.TLabel")
         if stopped:  # what's gone from its spot drops off the list; the rest stays for another go
@@ -3552,7 +3675,9 @@ class App(tk.Tk):
         self.undo_btn = ttk.Button(bar, text="↶  Undo Last Action", command=self.undo, state="disabled")
         self.undo_btn.pack(side="right")
         # shown only while a long job runs (see start_job)
-        self.cancel_btn = ttk.Button(bar, text="■  Cancel", style="Accent.TButton", command=self.cancel_job)
+        self.cancel_btn = ttk.Button(bar, text="Cancel", command=self.cancel_job)
+        self.job_bar = tk.Canvas(bar, width=200, height=10, highlightthickness=0, bd=0)
+        self.bar = bar
         self.job = None
         self._closing = False
         self.update_link = ttk.Label(bar, style="Update.TLabel", cursor="hand2")  # shown only if there's a newer tidy
@@ -3676,10 +3801,11 @@ class App(tk.Tk):
 
     def on_close(self):
         if self.job:  # never close in the middle of a file: stop safely first, then close
-            if self._closing or not messagebox.askyesno(
-                    "Stop and close?", f"tidy is still busy ({self.job['verb'].lower()}).\n\n"
-                    "Stop it and close? It stops between files: what's already done stays done, "
-                    "and nothing is left half done."):
+            if self._closing or not ask_prompt(
+                    self, "■  Still working", "Stop and close tidy?", (),
+                    f"tidy is still {self.job['verb'].lower()}. It stops between files: what's already done stays "
+                    "done, and nothing is left half done.", (("Keep working", False), ("Stop and close", True)),
+                    cancel_value=False):
                 return
             self._closing = True
             self.cancel_job()
@@ -3899,14 +4025,17 @@ class App(tk.Tk):
             if stopped:
                 head = f"Stopped. {n:,} of {total:,} items were {past}."
                 self.status.config(text="■  " + head, style="Muted.TLabel")
-                body = (f"{head}\n\nThe other {total - n:,} weren't touched, and nothing was left half done."
-                        + (f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15]) if errors else ""))
-                if n and messagebox.askyesno("Stopped", body + f"\n\nPut the {n:,} back the way they were?\n\n"
-                                             "Yes = undo them now.   No = keep them (Undo Last Action still works)."):
+                stats = [(f"{n:,}", past), (f"{total - n:,}", "not touched")]
+                problems = f"\n\n{len(errors)} couldn't be done." if errors else ""
+                if n and ask_prompt(self, "■  Stopped", f"Stopped safely after {n:,} of {total:,}", stats,
+                                    f"Nothing was left half done. Put the {n:,} back the way they were, or keep them? "
+                                    "(Undo Last Action still works later.)" + problems,
+                                    (("Keep them", False), ("Put them back", True)), cancel_value=False):
                     self.undo()
                     log = []
                 elif not n:
-                    messagebox.showinfo("Stopped", body)
+                    ask_prompt(self, "■  Stopped", "Stopped before anything changed", (),
+                               "Every file is just as it was." + problems, (("OK", True),))
             else:
                 msg = f"Done. {n} items {'copied' if copying else 'changed'}."
                 if errors:
@@ -3939,15 +4068,25 @@ class App(tk.Tk):
 
     def _poll_job(self, job, first=False):
         if not job["done"].is_set():
-            if first:  # only jobs that take a moment get a Cancel button, so quick ones don't flicker
-                self.cancel_btn.config(text="■  Cancel", state="normal")
-                self.cancel_btn.pack(side="right", padx=(0, 10), before=self.undo_btn)
+            if first:  # only jobs that take a moment get the bar and Cancel, so quick ones don't flicker
+                self._hidden = [(w, w.pack_info()) for w in self.bar.pack_slaves() if w is not self.status]
+                for w, _info in self._hidden:
+                    w.pack_forget()
+                self.cancel_btn.config(text="Cancel", state="normal")
+                self.cancel_btn.pack(side="right")
+                self.job_bar.pack(side="right", padx=(0, 16))
+            done, total = job["progress"]
+            self.draw_job_bar(done / total if total else 0)
             if not job["stop"].is_set():
-                done, total = job["progress"]
-                self.status.config(text=f"{job['verb']} {min(done + 1, total):,} of {total:,}...", style="Muted.TLabel")
+                self.status.config(text=f"{job['verb']} {min(done + 1, total):,} of {total:,}", style="Muted.TLabel")
             self.after(100, self._poll_job, job)
             return
-        self.cancel_btn.pack_forget()
+        if self.cancel_btn.winfo_ismapped():
+            self.cancel_btn.pack_forget()
+            self.job_bar.pack_forget()
+            for w, info in getattr(self, "_hidden", ()):
+                info.pop("in", None)
+                w.pack(**info)
         self.job = None
         for t in self.tabs:
             t.go_btn.state(["!disabled"])
@@ -3958,12 +4097,22 @@ class App(tk.Tk):
         if self._closing:
             self.on_close()
 
+    def draw_job_bar(self, frac):
+        """A slim rounded progress line, like the one in the update prompt."""
+        bar = self.job_bar
+        bar.configure(bg=C["bg"])
+        w = int(bar["width"])
+        bar.delete("all")
+        bar.create_line(5, 5, w - 5, 5, width=6, capstyle="round", fill=C["border"])
+        if frac > 0:
+            bar.create_line(5, 5, 5 + max(1, (w - 10) * min(frac, 1)), 5, width=6, capstyle="round", fill=C["accent"])
+
     def cancel_job(self):
         job = self.job
         if job and not job["stop"].is_set():
             job["stop"].set()
             self.cancel_btn.config(text="Stopping...", state="disabled")
-            self.status.config(text="Stopping safely after the current file...", style="Muted.TLabel")
+            self.status.config(text="Stopping safely after the current file", style="Muted.TLabel")
 
     def busy(self):
         """True (and says so) while a long job runs, so nothing new starts on top of it."""

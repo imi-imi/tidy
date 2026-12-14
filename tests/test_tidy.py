@@ -861,11 +861,11 @@ class SafeCancelTests(unittest.TestCase):
         self.assertEqual(os.path.getsize(dst), 3)
 
     def test_big_job_warning(self):
-        self.assertEqual(tidy.big_job_note("rename", 10, 1000), "")
-        note = tidy.big_job_note("copy", 10, 3 * 1024 ** 3)
-        self.assertIn("10 files (3.0 GB)", note)
-        self.assertIn("1,200 files (0.50 GB)", tidy.big_job_note("rename", 1200, 512 * 1024 ** 2))
-        self.assertIn("1,500 folders.", tidy.big_job_note("rename", 1500, 0, "folders"))
+        self.assertFalse(tidy.is_big_job(10, 1000))
+        self.assertTrue(tidy.is_big_job(10, 3 * 1024 ** 3))
+        self.assertTrue(tidy.is_big_job(1200, 0))
+        self.assertEqual(tidy.job_stats(1200, 512 * 1024 ** 2), [("1,200", "files"), ("0.50 GB", "in total")])
+        self.assertEqual(tidy.job_stats(1500, 0, "folders"), [("1,500", "folders")])
 
     def test_scan_size_counts_only_files_to_read(self):
         a, b, c = self.make("a", 10), self.make("b", 10), self.make("c", 7)
