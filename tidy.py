@@ -1753,8 +1753,9 @@ class RuleBox:
         """One copy of the card. Columns: the groups go top to bottom, for the narrow card on the left.
         Stacked: the groups sit side by side (the long layout)."""
         # in the Columns layout the card is narrow, so the hint goes under the boxes and wraps
-        body = card(parent, title, None if columns else hint)
+        body = card(parent, title)  # hints go under the boxes, one sentence per line, so none gets cut off
         body.master.pack_forget()
+        head = body.master.winfo_children()[0]  # the title row: Presets sits right beside the title
         width = 12 if columns else 14
         made = {"find": [], "all_btn": None, "find_head": None}
 
@@ -1785,21 +1786,21 @@ class RuleBox:
         groups = [("Add to the name", add_rows), (FIND_HEADING, [("Find", "find"), ("Replace with", "repl")])]
         if show_all:
             groups.append(("Rename all", [("New name", "all"), ("Numbers", numbers_btn)]))
-        clear_btn = ttk.Button(body, text="Clear", width=6, style="Ghost.TButton", command=self.clear)
-        preset_btn = ttk.Button(body, text="Presets ▾", style="Ghost.TButton", command=self.show_presets)
-        example_text = ("Prefix by type gives each kind of file its own prefix, like  SM_ .fbx .obj, T_ .png .tga."
-                        "  Files that already start with it are skipped.")
+        preset_btn = ttk.Button(head, text="Presets  ▾", style="Card.TButton", command=self.show_presets)
+        preset_btn.pack(side="left", padx=(12, 0))
+        clear_btn = ttk.Button(head, text="Clear", width=6, style="Ghost.TButton", command=self.clear)
+        clear_btn.pack(side="right")
+        example_text = ("Each file type gets its own prefix,\nlike  SM_ .fbx .obj, T_ .png .tga\n"
+                        "Files that already start with it are skipped.")
         date_row = []
         if self.show_date:  # where {date} comes from; shown for Photography, or when a box has {date}
             date_btn = ttk.Button(body, style="Ghost.TButton", command=lambda: self.show_date_from(date_btn))
             date_row = [ttk.Label(body, text="Date from", style="Card.TLabel"), date_btn]
         if columns:
-            preset_btn.grid(row=0, column=0, sticky="w", pady=(0, 2))
-            clear_btn.grid(row=0, column=1, sticky="e", pady=(0, 2))
-            r = 1
+            r = 0
             for i, (heading, rows) in enumerate(groups):
                 g = ttk.Frame(body, style="CardIn.TFrame")
-                g.grid(row=r, column=0, columnspan=2, sticky="we", pady=(6, 0))
+                g.grid(row=r, column=0, columnspan=2, sticky="we", pady=(6 if r else 0, 0))
                 group(g, heading, rows)
                 r += 1
                 if show_types and i == 0:
@@ -1815,7 +1816,7 @@ class RuleBox:
                     row=r, column=0, columnspan=2, sticky="w", pady=(8, 0))
             weights = {1: 1}
         else:
-            # groups side by side with a thin line between them; Clear and Presets on the right
+            # groups side by side with a thin line between them
             c = 0
             for i, (heading, rows) in enumerate(groups):
                 if i:
@@ -1826,17 +1827,13 @@ class RuleBox:
                 group(g, heading, rows)
                 body.columnconfigure(c, weight=1)
                 c += 1
-            btns = ttk.Frame(body, style="CardIn.TFrame")
-            btns.grid(row=0, column=c, sticky="ne", padx=(14, 0))
-            clear_btn.pack(in_=btns, anchor="e", pady=(18, 0))
-            preset_btn.pack(in_=btns, anchor="e", pady=(6, 0))
-            clear_btn.lift(btns)  # made before the frame they sit in, so bring them in front of it
-            preset_btn.lift(btns)
-            span = c + 1
+            span = c
             r = 1
-            if show_types:
-                ttk.Label(body, text=example_text, style="CardHint.TLabel", justify="left", wraplength=820).grid(
-                    row=r, column=0, columnspan=span, sticky="w", pady=(4, 0))
+            for text in (["Prefix by type: e" + example_text[1:]] if show_types else []) + ([hint] if hint else []):
+                # the long layout has room to join the first two lines
+                ttk.Label(body, text=text.replace("\n", "  ", 1), style="CardHint.TLabel", justify="left",
+                          wraplength=820).grid(
+                    row=r, column=0, columnspan=span, sticky="w", pady=(6, 0))
                 r += 1
             if date_row:
                 dr = ttk.Frame(body, style="CardIn.TFrame")
@@ -2733,7 +2730,7 @@ class RenameFilesTab(Tab):
         self.picker = FilePicker(self, self.load)
         self.top = [self.picker.row]
         self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_types=True, remember=True, show_all=True,
-                             hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx.  {date} = the photo's or file's date.")
+                             hint="Suffixes go before the extension:\nBarrel + _LOD0 = Barrel_LOD0.fbx\n{date} = the photo's or file's date")
         self.preview_card("Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.",
                           ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
         self.tree.bind("<Delete>", self.drop_selected)
