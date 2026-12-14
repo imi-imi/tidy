@@ -17,7 +17,10 @@ import tidy
 def settle(app, w, h):
     app.geometry(f"{w}x{h}")
     end = time.perf_counter() + 2
-    while time.perf_counter() < end:
+    while True:
+        if time.perf_counter() > end:
+            print("  did not reach", w, h, "got", app.winfo_width(), app.winfo_height(), flush=True)
+            break
         app.update()
         if app.winfo_width() == w and app.winfo_height() == h:
             break
@@ -26,8 +29,8 @@ def settle(app, w, h):
 def sweep(app, label, steps=40):
     times = []
     for k in range(steps):
-        w = 1000 + (k % 20) * 15 if (k // 20) % 2 == 0 else 1300 - (k % 20) * 15
-        h = 760 + (k % 20) * 7 if (k // 20) % 2 == 0 else 900 - (k % 20) * 7
+        w = 700 + (k % 20) * 15 if (k // 20) % 2 == 0 else 1000 - (k % 20) * 15
+        h = 520 + (k % 20) * 9 if (k // 20) % 2 == 0 else 700 - (k % 20) * 9
         t = time.perf_counter()
         settle(app, w, h)
         times.append((time.perf_counter() - t) * 1000)
@@ -35,11 +38,11 @@ def sweep(app, label, steps=40):
     print(f"{label:34s} median {times[len(times)//2]:6.1f}  p90 {times[int(len(times)*.9)]:6.1f}  total {sum(times):7.0f} ms", flush=True)
 
 # 0. an empty Tk window, for comparison
-root = tk.Tk(); root.geometry("1000x760+0+0"); root.update()
+root = tk.Tk(); print("screen", root.winfo_screenwidth(), root.winfo_screenheight()); root.geometry("1000x700+0+0"); root.update()
 sweep(root, "Empty window")
 root.destroy()
 # 0b. a window with 120 plain ttk buttons
-root = tk.Tk(); root.geometry("1000x760+0+0")
+root = tk.Tk(); root.geometry("1000x700+0+0")
 f = ttk.Frame(root); f.pack(fill="both", expand=True)
 for i in range(120):
     ttk.Button(f, text=f"b{i}").grid(row=i // 10, column=i % 10, sticky="nsew")
@@ -52,7 +55,8 @@ paths = []
 for i in range(300):
     p = os.path.join(files, f"asset_{i:03d}_final.png"); open(p, "w").close(); paths.append(p)
 app = tidy.App()
-app.geometry("1120x900+0+0"); app.update()
+app.minsize(1, 1)
+app.geometry("1000x700+0+0"); app.update()
 def count(w): return 1 + sum(count(c) for c in w.winfo_children())
 print("widgets:", count(app), flush=True)
 sweep(app, "tidy Home")
