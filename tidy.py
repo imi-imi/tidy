@@ -1252,8 +1252,10 @@ def set_theme(root, mode):
     s.configure("AboutFree.TLabel", background=C["card"], foreground=C["yellow"], font=(F, pt(10), "bold"))
     s.configure("AboutLink.TLabel", background=C["card"], foreground=C["accent2"], font=(F, pt(10)))
     s.configure("Update.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(10)))
-    s.configure("Check.TLabel", background=C["bg"], foreground=C["muted"], font=(F, pt(9)))
-    s.configure("CheckHover.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(9), "underline"))
+    s.configure("Check.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(9), "underline"))
+    s.configure("CheckBusy.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, pt(9)))
+    s.configure("CheckFail.TLabel", background=C["bg"], foreground=C["red"], font=(F, pt(9)))
+    s.configure("CheckHover.TLabel", background=C["bg"], foreground=C["accent"], font=(F, pt(9), "underline"))
     s.configure("CheckOk.TLabel", background=C["bg"], foreground=C["green"], font=(F, pt(9)))
     s.configure("UpdateHover.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(10), "underline"))
     s.configure("AboutLinkHover.TLabel", background=C["card"], foreground=C["accent2"], font=(F, pt(10), "underline"))
@@ -3080,7 +3082,7 @@ class App(tk.Tk):
         self.undo_btn.pack(side="right")
         self.update_link = ttk.Label(bar, style="Update.TLabel", cursor="hand2")  # shown only if there's a newer tidy
         # a quiet "Check for updates" link in the same spot, for anyone who wants to look right now
-        self.check_link = ttk.Label(bar, text="Check for updates", style="Check.TLabel", cursor="hand2")
+        self.check_link = ttk.Label(bar, text="↻  Check for updates", style="Check.TLabel", cursor="hand2")
         self.check_link.bind("<Button-1>", lambda _e: self.check_now())
         self.check_link.bind("<Enter>", lambda _e: self._checking is None and self.check_link.configure(style="CheckHover.TLabel"))
         self.check_link.bind("<Leave>", lambda _e: self._checking is None and self.check_link.configure(style="Check.TLabel"))
@@ -3437,7 +3439,7 @@ class App(tk.Tk):
         if self._checking is not None:
             return  # already looking
         check = self._checking = {"latest": None}  # filled in by the background thread
-        self.check_link.configure(text="Checking for updates…", style="Check.TLabel", cursor="")
+        self.check_link.configure(text="Checking for updates…", style="CheckBusy.TLabel", cursor="")
         threading.Thread(target=lambda: check.update(latest=fetch_latest() or False), daemon=True).start()
         self.after(300, self._poll_check, check, 50)  # gives up after about 15 seconds
 
@@ -3456,14 +3458,14 @@ class App(tk.Tk):
         if latest:
             text, style = f"✓  You're on the latest version ({APP_VERSION})", "CheckOk.TLabel"
         else:
-            text, style = "Couldn't connect. Check your internet and try again", "Check.TLabel"
+            text, style = "Couldn't connect. Check your internet and try again", "CheckFail.TLabel"
         self.check_link.configure(text=text, style=style)
         self.after(6000, self._reset_check_link, check)
 
     def _reset_check_link(self, check):
         if self._checking is check:
             self._checking = None
-            self.check_link.configure(text="Check for updates", style="Check.TLabel", cursor="hand2")
+            self.check_link.configure(text="↻  Check for updates", style="Check.TLabel", cursor="hand2")
 
     def ask_update(self, version, url, tries, files=None):
         """Show the update prompt, but not on top of another window (like Choose your Workflow) or menu."""
