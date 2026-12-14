@@ -94,12 +94,6 @@ class _Quiet:
         pass
 
 
-class _FakeApp:
-    """Just enough of the window for App.execute to run without showing anything."""
-    undo_btn = status = _Quiet()
-    tabs = ()
-
-
 class ClashTests(unittest.TestCase):
     """The preview's clash warning must match what really happens on disk."""
 
@@ -120,9 +114,8 @@ class ClashTests(unittest.TestCase):
             open(p(f), "w").close()
         plan = [(p(a), p(b)) for a, b in moves]
         clashes = tidy.find_clashes(plan, copying)
-        app = _FakeApp()
-        tidy.App.execute(app, plan, copying)
-        actual = {src: dst for src, dst, _ in app.undo_log}
+        log, _errors, _stopped = tidy.run_plan(plan, copying)
+        actual = {src: dst for src, dst, _ in log}
         self.assertEqual({src: clashes.get(src, dst) for src, dst in plan}, actual)
         return {os.path.basename(k): os.path.relpath(v, self.dir).replace(os.sep, "/") for k, v in clashes.items()}
 
@@ -807,6 +800,91 @@ class DuplicateTests(unittest.TestCase):
     def test_trash_refuses_a_missing_file(self):
         with self.assertRaises(OSError):
             tidy.move_to_trash(os.path.join(self.dir, "not-here.txt"))
+
+
+class SafeCancelTests(unittest.TestCase):
+    """Cancel stops between files (or inside a big copy) and never leaves anything half done."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def make(self, name, size=1):
+        p = os.path.join(self.dir, name)
+        with open(p, "wb") as f:
+            f.write(os.urandom(size))
+        return p
+
+    def test_stops_between_files(self):
+        srcs = [self.make(f"f{i}.txt") for i in range(5)]
+        plan = [(s, s.replace(".txt", "_new.txt")) for s in srcs]
+        calls = []
+        log, errors, stopped = tidy.run_plan(plan, stop=lambda: len(calls) >= 2,
+                                             progress=lambda d, t: calls.append(d))
+        self.assertTrue(stopped)
+        self.assertEqual(len(log), 2)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["f0_new.txt", "f1_new.txt", "f2.txt", "f3.txt", "f4.txt"])
+
+    def test_finishes_without_stop(self):
+        src = self.make("a.txt")
+        log, errors, stopped = tidy.run_plan([(src, os.path.join(self.dir, "b.txt"))])
+        self.assertEqual((len(log), errors, stopped), (1, [], False))
+
+    def test_cancelled_big_copy_leaves_no_half_file(self):
+        src = self.make("big.bin", tidy.COPY_CHUNK * 2 + 10)
+        dst = os.path.join(self.dir, "out", "big.bin")
+        reads = []
+
+        def stop():
+            reads.append(1)
+            return len(reads) > 2  # partway through the copy
+        log, errors, stopped = tidy.run_plan([(src, dst)], copying=True, stop=stop)
+        self.assertTrue(stopped)
+        self.assertEqual(log, [])
+        self.assertFalse(os.path.exists(dst))
+        self.assertTrue(os.path.exists(src))
+
+    def test_big_copy_matches(self):
+        src = self.make("big.bin", tidy.COPY_CHUNK + 5)
+        dst = os.path.join(self.dir, "copy.bin")
+        tidy.copy_file(src, dst, stop=lambda: False)
+        with open(src, "rb") as a, open(dst, "rb") as b:
+            self.assertEqual(a.read(), b.read())
+
+    def test_copy_never_overwrites(self):
+        src = self.make("big.bin", tidy.COPY_CHUNK + 5)
+        dst = self.make("there.bin", 3)
+        with self.assertRaises(FileExistsError):
+            tidy.copy_file(src, dst, stop=lambda: False)
+        self.assertEqual(os.path.getsize(dst), 3)
+
+    def test_big_job_warning(self):
+        self.assertFalse(tidy.is_big_job(10, 1000))
+        self.assertTrue(tidy.is_big_job(10, 3 * 1024 ** 3))
+        self.assertTrue(tidy.is_big_job(1200, 0))
+        self.assertEqual(tidy.job_stats(1200, 512 * 1024 ** 2), [("1,200", "files"), ("0.50 GB", "in total")])
+        self.assertEqual(tidy.job_stats(1500, 0, "folders"), [("1,500", "folders")])
+
+    def test_scan_size_counts_only_files_to_read(self):
+        a, b, c = self.make("a", 10), self.make("b", 10), self.make("c", 7)
+        todo = tidy.same_size_groups([a, b, c])
+        self.assertEqual(tidy.scan_size(todo), (2, 20))
+
+    def test_stop_inside_one_big_file(self):
+        data = os.urandom(tidy.HEAD + (3 << 20))
+        paths = []
+        for n in ("x.bin", "y.bin"):
+            paths.append(os.path.join(self.dir, n))
+            with open(paths[-1], "wb") as f:
+                f.write(data)
+        checks = []
+
+        def stop():
+            checks.append(1)
+            return len(checks) > 6  # past the 64 KB pass, partway through a full read
+        self.assertEqual(tidy.read_duplicates(tidy.same_size_groups(paths), stop=stop), [])
 
 
 class WindowPlaceTests(unittest.TestCase):

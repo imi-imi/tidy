@@ -732,6 +732,134 @@ def move_back(dst, src):
     shutil.move(dst, src)
 
 
+# ---- long jobs: a warning before big ones, and a Cancel that only ever stops between files
+BIG_JOB_FILES = 1000              # warn before a job with this many files or more...
+BIG_JOB_BYTES = 2 * 1024 ** 3     # ...or this much data (2 GB)
+COPY_CHUNK = 8 * 1024 * 1024      # big copies go in 8 MB steps, so Cancel works in the middle of a huge file
+
+
+class Cancelled(Exception):
+    """Cancel was pressed. Whatever was in progress was put back, so nothing is left half done."""
+
+
+def gigabytes(n):
+    gb = n / 1024 ** 3
+    return f"{gb:.1f} GB" if gb >= 1 else f"{gb:.2f} GB"
+
+
+def job_size(paths):
+    """(how many, total bytes) for a list of files. Folders count as one each and aren't opened up."""
+    total = 0
+    for p in paths:
+        try:
+            if os.path.isfile(p):
+                total += os.path.getsize(p)
+        except OSError:
+            pass
+    return len(paths), total
+
+
+def is_big_job(count, size):
+    return count >= BIG_JOB_FILES or size >= BIG_JOB_BYTES
+
+
+def job_stats(count, size, word="files"):
+    """The big numbers on a big-job prompt: how many, and how many gigabytes."""
+    stats = [(f"{count:,}", word)]
+    if size:
+        stats.append((gigabytes(size), "in total"))
+    return stats
+
+
+def big_job_prompt(app, title, count, size, word, go_text, extra=""):
+    note = ("This may take a while. You can press Cancel at the bottom any time: tidy stops between files, "
+            "so nothing is left half done.")
+    return ask_prompt(app, "⚠  Big job", title, job_stats(count, size, word), (extra + "\n\n" if extra else "") + note,
+                      (("Not now", False), (go_text, True)), cancel_value=False)
+
+
+def copy_file(src, dst, stop=None):
+    """shutil.copy2 that can be cancelled partway through a big file. If stop() turns True, the unfinished copy
+    is deleted and Cancelled is raised, so there's never a half-written file. dst must not exist yet."""
+    if not stop or os.path.getsize(src) <= COPY_CHUNK:
+        shutil.copy2(src, dst)
+        return
+    out = open(dst, "xb")  # "x": never write over something already there
+    try:
+        with out, open(src, "rb") as f:
+            while True:
+                if stop():
+                    raise Cancelled
+                chunk = f.read(COPY_CHUNK)
+                if not chunk:
+                    break
+                out.write(chunk)
+        shutil.copystat(src, dst)
+    except BaseException:
+        try:
+            os.remove(dst)
+        except OSError:
+            pass
+        raise
+
+
+def move_file(src, dst, stop=None):
+    """shutil.move, but a move to another drive (a copy, then removing the original) can be cancelled too.
+    Either the file ends up at dst, or it stays where it was: never both, never half."""
+    if os.path.isdir(src) or not stop:
+        shutil.move(src, dst)
+        return
+    try:
+        os.rename(src, dst)  # same drive: instant
+        return
+    except OSError:
+        if os.path.lexists(dst) or not os.path.exists(src):
+            raise
+    copy_file(src, dst, stop)
+    try:
+        os.remove(src)
+    except OSError:
+        os.remove(dst)  # couldn't remove the original (open in another app?): keep just the original
+        raise
+
+
+def run_plan(plan, copying=False, stop=None, progress=None):
+    """Do (src, dst) moves/renames/copies one at a time. stop() is checked between files (and inside big
+    copies), so a cancelled run never leaves a file half done. progress(done, total) is called as it goes.
+    Returns (log, errors, stopped); log holds (src, dst, was_copy) for what really happened, for Undo."""
+    log, errors, stopped = [], [], False
+    for i, (src, dst) in enumerate(plan):
+        if stop and stop():
+            stopped = True
+            break
+        if progress:
+            progress(i, len(plan))
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if src.lower() == dst.lower():
+                if copying or src == dst:
+                    continue
+                rename_case_only(src, dst)
+            else:
+                dst = unique_path(dst)
+                if copying:
+                    if os.path.isdir(src):
+                        shutil.copytree(src, dst)
+                    else:
+                        copy_file(src, dst, stop)
+                else:
+                    move_file(src, dst, stop)
+            log.append((src, dst, copying))
+        except Cancelled:
+            stopped = True
+            break
+        except Exception as e:
+            errors.append(f"{os.path.basename(src)}: {e}")
+    if progress:
+        progress(len(log), len(plan))
+    return log, errors, stopped
+
+
 def find_clashes(plan, copying=False):
     """Work out where each (src, dst) will really end up, the same way App.execute does.
     A name that is already taken (on disk, or by an earlier item in the plan) gets " (1)" added.
@@ -838,11 +966,13 @@ def keeper_order(path):
     return (looks_like_copy(path), mtime, len(os.path.basename(path)), path.lower())
 
 
-def _digest(path, limit=None):
+def _digest(path, limit=None, stop=None):
     h = hashlib.blake2b(digest_size=20)
     left = limit
     with open(path, "rb") as f:
         while left is None or left > 0:
+            if stop and stop():  # also checked inside one big file, so Stop scan answers right away
+                raise Cancelled
             chunk = f.read(1 << 20 if left is None else min(1 << 20, left))
             if not chunk:
                 break
@@ -857,6 +987,12 @@ def find_duplicates(paths, progress=None, stop=None):
     first in each group. Cheap checks go first: only files of the same size are read, and only the first 64 KB
     until that matches too. Empty files are left out (they all match each other but aren't real copies).
     progress(done, total) is called now and then; stop() returning True ends the scan early (returns [])."""
+    return read_duplicates(same_size_groups(paths), progress, stop)
+
+
+def same_size_groups(paths):
+    """The cheap first pass (no file is opened): [(size, [paths])] for sizes that more than one file has.
+    Only these files need reading, so this is what the "big scan" warning counts."""
     by_size, seen = {}, set()
     for p in paths:
         try:
@@ -870,36 +1006,47 @@ def find_duplicates(paths, progress=None, stop=None):
             continue
         seen.add(ident)
         by_size.setdefault(st.st_size, []).append(p)
-    todo = [(size, group) for size, group in by_size.items() if len(group) > 1]
+    return [(size, group) for size, group in by_size.items() if len(group) > 1]
+
+
+def scan_size(todo):
+    """(files, bytes) the scan may have to read: every file that shares its size with another."""
+    return sum(len(g) for _s, g in todo), sum(size * len(g) for size, g in todo)
+
+
+def read_duplicates(todo, progress=None, stop=None):
     total, done = sum(len(g) for _s, g in todo), 0
     out = []
-    for size, group in todo:
-        by_head = {}
-        for p in group:
-            if stop and stop():
-                return []
-            try:
-                by_head.setdefault(_digest(p, HEAD), []).append(p)
-            except OSError:
-                pass
-            done += 1
-            if progress:
-                progress(done, total)
-        for same in (g for g in by_head.values() if len(g) > 1):
-            if size <= HEAD:  # the first 64 KB was the whole file
-                by_full = {"": same}
-            else:
-                by_full = {}
-                for p in same:
-                    if stop and stop():
-                        return []
-                    try:
-                        by_full.setdefault(_digest(p), []).append(p)
-                    except OSError:
-                        pass
-            for key, g in by_full.items():
-                if len(g) > 1:
-                    out.append((f"{size}:{key or _digest(g[0])}", sorted(g, key=keeper_order)))
+    try:
+        for size, group in todo:
+            by_head = {}
+            for p in group:
+                if stop and stop():
+                    return []
+                try:
+                    by_head.setdefault(_digest(p, HEAD), []).append(p)
+                except OSError:
+                    pass
+                done += 1
+                if progress:
+                    progress(done, total)
+            for same in (g for g in by_head.values() if len(g) > 1):
+                if size <= HEAD:  # the first 64 KB was the whole file
+                    by_full = {"": same}
+                else:
+                    by_full = {}
+                    for p in same:
+                        try:
+                            by_full.setdefault(_digest(p, stop=stop), []).append(p)
+                        except OSError:
+                            pass
+                for key, g in by_full.items():
+                    if len(g) > 1:
+                        out.append((f"{size}:{key or _digest(g[0])}", sorted(g, key=keeper_order)))
+    except Cancelled:
+        return []
+    if stop and stop():
+        return []
     out.sort(key=lambda kg: os.path.basename(kg[1][0]).lower())
     return out
 
@@ -1325,6 +1472,11 @@ def set_theme(root, mode):
     s.configure("Tagline.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(9), "bold"))
     s.configure("AboutTagline.TLabel", background=C["card"], foreground=C["accent2"], font=(F, pt(10), "bold"))
     s.configure("Badge.TLabel", background=C["card"], foreground=C["on_accent"], font=(F, pt(9), "bold"), padding=(12, 4))
+    # the safe-cancel prompts: compact, and their text follows the Aa size like the rest of what you read
+    s.configure("PromptTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, fs(11), "bold"))
+    s.configure("PromptNote.TLabel", background=C["card"], foreground=C["muted"], font=(F, fs(9)))
+    s.configure("StatNum.TLabel", background=C["card"], foreground=C["text"], font=(F, fs(14), "bold"))
+    s.configure("StatLine.TFrame", background=C["border"])
     s.configure("Pill.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, pt(9), "bold"), padding=(12, 5))
     s.configure("Summary.TLabel", background=C["bg"], foreground=C["muted"], font=(F, fs(10)))
     s.configure("Warn.TLabel", background=C["bg"], foreground=C["red"], font=(F, fs(10)))
@@ -2223,6 +2375,108 @@ class UpdateDialog(tk.Toplevel):
         self.close()
 
 
+class Prompt(tk.Toplevel):
+    """A question in tidy's own rounded style over the dimmed window, like the update prompt (the system
+    message box looks out of place). Shows a badge, a title, big numbers (like "1,500 files" and "18.3 GB")
+    and a short note. ask() waits for a button and returns its value (cancel_value on Escape)."""
+
+    def __init__(self, app, badge, title, stats=(), note="", buttons=(("OK", True),), cancel_value=None):
+        super().__init__(app)
+        self.app, self.result, self.cancel_value = app, cancel_value, cancel_value
+        self.withdraw()
+        self.scrim = tk.Toplevel(app)
+        self.scrim.overrideredirect(True)
+        if IS_MAC:  # keep the dim layer and the prompt above tidy's window, never hidden behind it
+            self.scrim.transient(app)
+            self.transient(app)
+        self.scrim.configure(bg="#000000")
+        try:
+            self.scrim.attributes("-alpha", 0.45)
+        except tk.TclError:
+            pass
+        self.overrideredirect(True)
+        key = key_color(C["bg"])
+        self.configure(bg=key)
+        try:  # see-through corners around the rounded panel
+            if os.name == "nt":
+                self.wm_attributes("-transparentcolor", key)
+            elif IS_MAC:
+                self.wm_attributes("-transparent", True)
+                self.configure(bg="systemTransparent")
+        except tk.TclError:
+            pass
+        panel = popup_panel(self, expand=True)
+        wrap = int(320 * TEXT["factor"])  # wider with bigger text, so lines break in the same places
+        body = ttk.Frame(panel, style="CardIn.TFrame", padding=(20, 16))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=badge, style="Badge.TLabel").pack(anchor="w")
+        ttk.Label(body, text=title, style="PromptTitle.TLabel", wraplength=wrap, justify="left").pack(anchor="w", pady=(10, 0))
+        if stats:  # big numbers side by side, each with a small word under it
+            row = ttk.Frame(body, style="CardIn.TFrame")
+            row.pack(anchor="w", pady=(10, 0))
+            for i, (num, word) in enumerate(stats):
+                if i:
+                    ttk.Frame(row, style="StatLine.TFrame", width=1).pack(side="left", fill="y", padx=16)
+                box = ttk.Frame(row, style="CardIn.TFrame")
+                box.pack(side="left")
+                ttk.Label(box, text=num, style="StatNum.TLabel").pack(anchor="w")
+                ttk.Label(box, text=word, style="CardHint.TLabel").pack(anchor="w")
+        if note:
+            ttk.Label(body, text=note, style="PromptNote.TLabel", wraplength=wrap, justify="left").pack(
+                anchor="w", pady=(10, 0))
+        btns = ttk.Frame(body, style="CardIn.TFrame")
+        btns.pack(fill="x", pady=(16, 0))
+        for i, (text, value) in enumerate(reversed(buttons)):  # the last one is the main button, at the right
+            ttk.Button(btns, text=text, style="CardAccent.TButton" if i == 0 else "Card.TButton",
+                       command=lambda v=value: self.close(v)).pack(side="right", padx=(0 if i == 0 else 0, 0 if i == 0 else 8))
+        self.main_value = buttons[-1][1]
+        self.bind("<Escape>", lambda _e: self.close(self.cancel_value))
+        self.bind("<Return>", lambda _e: self.close(self.main_value))
+        self._follow = app.bind("<Configure>", lambda _e: self.place_over_app(), add="+")
+        self.place_over_app()
+        self.scrim.deiconify()
+        self.deiconify()
+        round_corners(self)
+        self.lift()
+        self.focus_force()
+        if IS_MAC:  # never grab a borderless window on a Mac (it can slip behind tidy and freeze it)
+            app.close_on_outside_click(self, lambda: self.close(self.cancel_value), self.place_over_app)
+        else:
+            self.grab_set()
+
+    def place_over_app(self):
+        app = self.app
+        x, y, w, h = app.winfo_rootx(), app.winfo_rooty(), app.winfo_width(), app.winfo_height()
+        self.scrim.geometry(f"{w}x{h}+{x}+{y}")
+        self.update_idletasks()
+        pw, ph = self.winfo_reqwidth(), self.winfo_reqheight()
+        self.geometry(f"{pw}x{ph}+{x + (w - pw) // 2}+{y + max(0, (h - ph) // 3)}")
+        self.scrim.lift()
+        self.lift()
+
+    def close(self, value):
+        if not self.winfo_exists():
+            return
+        self.result = value
+        try:
+            self.app.unbind("<Configure>", self._follow)
+            self.grab_release()
+        except tk.TclError:
+            pass
+        if IS_MAC and (self.app._outside or (None,))[0] is self:
+            self.app._outside = None
+        self.scrim.destroy()
+        self.destroy()
+
+    def ask(self):
+        self.wait_window(self)
+        return self.result
+
+
+def ask_prompt(app, *args, **kw):
+    return Prompt(app, *args, **kw).ask()
+
+
 class AboutDialog(tk.Toplevel):
     """Small themed 'About tidy' window."""
 
@@ -2511,6 +2765,8 @@ class Tab(ttk.Frame):
         self.folder_btn.state(["!disabled"] if self._folder and os.path.isdir(self._folder) else ["disabled"])
 
     def load(self, paths, add):
+        if self.app.busy():
+            return
         paths = [os.path.normpath(p) for p in paths]
         self.items = (self.items + [p for p in paths if p not in self.items]) if add else paths
         self.after_load()
@@ -2586,11 +2842,21 @@ class Tab(ttk.Frame):
         if not self.plan:
             messagebox.showinfo("Nothing to do", "Nothing would change. Load items and set some rules first.")
             return
-        if not self.confirm():
+        if self.app.busy() or not self.confirm():
             return
-        done = self.app.execute(self.plan, copying=self.copying())
-        if done:
-            self.clear_after_run()
+        self.app.execute(self.plan, copying=self.copying(), verb=self.run_verb, on_done=self.after_run)
+
+    def after_run(self, finished, kept):
+        if finished:
+            if kept:
+                self.clear_after_run()
+            return
+        # stopped partway: take what's done off the list and leave the rest, so Go carries on from there
+        if kept:  # (a moved item is listed under its new path by now; a copied one under its old path)
+            done = {s if self.copying() else d for s, d in kept}
+            self.items = [p for p in self.items if p not in done]
+            self.after_load()
+            self.refresh()
 
     def clear_after_run(self):
         """The files are done, so empty this tab's list."""
@@ -2598,8 +2864,20 @@ class Tab(ttk.Frame):
         self.after_load()
         self.refresh()
 
+    run_verb = "Renaming"
+    item_word = "files"
+
     def confirm(self):
-        return messagebox.askyesno("Confirm", f"Rename {len(self.plan)} items?" + clash_note(self.clashes))
+        n = len(self.plan)
+        return self.ask(f"Rename {n:,} {self.item_word[:-1] if n == 1 else self.item_word}?" + clash_note(self.clashes), "rename")
+
+    def ask(self, text, verb):
+        """The Confirm box. A big job gets a warning with how many files and gigabytes it goes through."""
+        count, size = job_size([src for src, _dst in self.plan])
+        if not is_big_job(count, size):
+            return messagebox.askyesno("Confirm", text)
+        return big_job_prompt(self.app, text.split("\n")[0], count, size, self.item_word, f"{verb.capitalize()} {self.item_word}",
+                              extra=clash_note(self.clashes).strip())
 
     def copying(self):
         return False
@@ -2654,6 +2932,7 @@ class RenameFilesTab(Tab):
 # ---------------------------------------------------------------- tab 2: rename folders
 class RenameFoldersTab(Tab):
     go_text = "Rename Folders"
+    item_word = "folders"
     empty_text = "Click  ＋ Add Folder  to start"
 
     def build(self):
@@ -2891,10 +3170,16 @@ class CreateFoldersTab(Tab):
     def copying(self):
         return self.action.get() == "copy"
 
+    @property
+    def run_verb(self):
+        return "Copying" if self.copying() else "Moving"
+
     def confirm(self):
         verb = "Copy" if self.copying() else "Move"
         folders = len({os.path.dirname(d) for _, d in self.plan})
-        return messagebox.askyesno("Confirm", f"{verb} {len(self.plan)} files into {folders} folders?" + clash_note(self.clashes))
+        n = len(self.plan)
+        return self.ask(f"{verb} {n:,} {'file' if n == 1 else 'files'} into {folders} {'folder' if folders == 1 else 'folders'}?"
+                        + clash_note(self.clashes), verb.lower())
 
 
 # ---------------------------------------------------------------- tab 4: find duplicates
@@ -2942,17 +3227,22 @@ class DuplicatesTab(Tab):
                           ("what", "place"), ("File", "What happens", "Location"), (280, 220, 260))
         self.short_hint = self.long_hint  # (the base class shortens hints that mention Select)
         self.tree.bind("<Double-1>", self.pick_keeper)
+        self.held = None      # a scan that's waiting: too big to start without asking, or stopped
+        self.scan_btn = ttk.Button(self.go_btn.master, takefocus=False)
 
     def after_load(self):
         self.picker.set_count(len(self.items))
         self.keep = {k: v for k, v in self.keep.items() if v in self.items}
         self.start_scan()
 
-    def start_scan(self):
-        """Look for copies in the background, so the window stays usable on big folders."""
+    def start_scan(self, confirmed=False):
+        """Look for copies in the background, so the window stays usable on big folders. First a quick pass that
+        only looks at sizes; if the files that need reading come to a big job, ask before reading them."""
         self._scan_id += 1
         scan_id, items = self._scan_id, list(self.items)
         self.groups = []
+        self.held = None
+        self.show_scan_btn(None)
         if not items:
             self.scanning = None
             return
@@ -2960,21 +3250,74 @@ class DuplicatesTab(Tab):
         result = {}
 
         def work():
-            result["groups"] = find_duplicates(items, progress=lambda d, t: setattr(self, "scanning", (d, t)),
+            result["todo"] = same_size_groups(items)
+        threading.Thread(target=work, daemon=True).start()
+        self.after(100, self._poll_scan, scan_id, result, confirmed)
+
+    def _read(self, scan_id, todo, result):
+        self.show_scan_btn("stop")
+
+        def work():
+            result["groups"] = read_duplicates(todo, progress=lambda d, t: setattr(self, "scanning", (d, t)),
                                                stop=lambda: scan_id != self._scan_id)
         threading.Thread(target=work, daemon=True).start()
-        self.after(100, self._poll_scan, scan_id, result)
 
-    def _poll_scan(self, scan_id, result):
-        if scan_id != self._scan_id:  # a newer scan took over
+    def _poll_scan(self, scan_id, result, confirmed=False):
+        if scan_id != self._scan_id:  # a newer scan took over, or Stop scan was pressed
             return
+        if "todo" in result and "reading" not in result:
+            todo = result["todo"]
+            files, size = scan_size(todo)
+            if is_big_job(files, size) and not confirmed:
+                self.scanning = None
+                self.held = {"files": files, "size": size, "why": "big"}
+                self.refresh()
+                self.show_scan_btn("start")
+                n = len(self.items)
+                if not ask_prompt(self.app, "⚠  Big scan", f"Read through {files:,} files to find copies?",
+                                  [(f"{files:,}", "files to read"), (gigabytes(size), "in total")],
+                                  f"Of the {n:,} files loaded, these share a size with another file, so tidy reads "
+                                  "them to compare. It may take a while. Nothing changes while it looks, and Stop scan "
+                                  "ends it any time.", (("Not now", False), ("Start scan", True)),
+                                  cancel_value=False):
+                    return  # stays paused: Start scan at the bottom starts it later
+                if scan_id != self._scan_id:
+                    return
+                self.held = None
+                self.scanning = (0, files)
+            result["reading"] = True
+            self._read(scan_id, todo, result)
         if "groups" not in result:
             self.refresh()
-            self.after(150, self._poll_scan, scan_id, result)
+            self.after(150, self._poll_scan, scan_id, result, confirmed)
             return
         self.groups = result["groups"]
         self.scanning = None
+        self.show_scan_btn(None)
         self.refresh()
+
+    def stop_scan(self):
+        """Stop looking. Nothing has been changed by a scan, so stopping is always safe."""
+        if self.scanning is None:
+            return
+        done, total = self.scanning
+        self._scan_id += 1  # the scan checks this between files (and inside big ones) and gives up
+        self.scanning = None
+        self.groups = []
+        self.held = {"why": "stopped", "done": done, "files": total}
+        self.show_scan_btn("start")
+        self.refresh()
+
+    def show_scan_btn(self, what):
+        """Stop scan while scanning, Start scan when a big scan is waiting or was stopped, else hidden."""
+        if what is None:
+            self.scan_btn.pack_forget()
+            return
+        if what == "stop":
+            self.scan_btn.config(text="Stop scan", command=self.stop_scan)
+        else:
+            self.scan_btn.config(text="Start scan", command=lambda: self.start_scan(confirmed=True))
+        self.scan_btn.pack(side="right", padx=(0, 10), after=self.go_btn)
 
     def keeper(self, key, paths):
         k = self.keep.get(key)
@@ -2992,6 +3335,17 @@ class DuplicatesTab(Tab):
         if not self.items:
             self.show_empty(t)
             self.set_summary("")
+            return
+        if self.held:
+            h = self.held
+            if h["why"] == "big":
+                lines = ("Big scan: not started yet.", "Press Start scan when ready.")
+                self.set_summary(f"{h['files']:,} files  ·  {gigabytes(h['size'])} to read")
+            else:
+                lines = ("Scan stopped.", "Nothing was changed.")
+                self.set_summary(f"Stopped after checking {h['done']:,} of {h['files']:,} files")
+            for i, line in enumerate(lines):  # short lines: the first column is narrow
+                t.insert("", "end", iid=f"EMPTY{i or ''}", text="   " + line, tags=("empty",))
             return
         if not self.groups:
             t.insert("", "end", iid="EMPTY", text="   No duplicates. Every file here is one of a kind.", tags=("empty",))
@@ -3052,33 +3406,70 @@ class DuplicatesTab(Tab):
         if self.scanning is not None:
             return
         self.refresh()
+        if self.held:
+            messagebox.showinfo("Scan first", "Press Start scan first, so tidy can find the duplicates.")
+            return
         if not self.extras:
             messagebox.showinfo("Nothing to do", "No duplicates to clean up. Load files or a folder first.")
             return
+        if self.app.busy():
+            return
         n = len(self.extras)
         copies = f"{n} extra {'copy' if n == 1 else 'copies'}"
+        count, size = job_size(self.extras)
+        big = is_big_job(count, size)
         if self.rules.where.get() == "folder":
-            if messagebox.askyesno("Confirm", f"Move {copies} into a Duplicates folder?"):
-                if self.app.execute(self.plan):
-                    self.clear_after_run()
+            title = f"Move {copies} into a Duplicates folder?"
+            if (big_job_prompt(self.app, title, count, size, "copies", "Move copies") if big
+                    else messagebox.askyesno("Confirm", title)):
+                self.app.execute(self.plan, on_done=self.after_run)
             return
-        if not messagebox.askyesno("Confirm", f"Move {copies} to the {TRASH_NAME}?\n\n"
-                                              f"You can put them back from the {TRASH_NAME} if you need them."):
+        title = f"Move {copies} to the {TRASH_NAME}?"
+        back = f"You can put them back from the {TRASH_NAME} if you need them."
+        if not (big_job_prompt(self.app, title, count, size, "copies", f"Move to {TRASH_NAME}", extra=back) if big
+                else messagebox.askyesno("Confirm", f"{title}\n\n{back}")):
             return
-        done, errors = [], []
-        for p in self.extras:
-            try:
-                move_to_trash(p)
-                done.append(p)
-            except Exception as e:
-                errors.append(f"{os.path.basename(p)}: {e}")
+        extras = list(self.extras)
+
+        def work(stop, progress):
+            done, errors = [], []
+            for i, p in enumerate(extras):
+                if stop():  # one file at a time, so Cancel never leaves one half moved
+                    break
+                progress(i, len(extras))
+                try:
+                    move_to_trash(p)
+                    done.append(p)
+                except Exception as e:
+                    errors.append(f"{os.path.basename(p)}: {e}")
+            return done, errors, stop()
+
+        self.app.start_job(f"Moving to the {TRASH_NAME}", len(extras), work, self._trashed)
+
+    def _trashed(self, result):
+        done, errors, stopped = result
         self.app.forget_undo()
-        msg = f"Done. {len(done)} {'copy' if len(done) == 1 else 'copies'} moved to the {TRASH_NAME}."
-        if errors:
-            msg += f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15])
-        messagebox.showinfo("Finished", msg)
-        self.app.status.config(text="✓  " + msg.splitlines()[0], style="Done.TLabel" if done else "Muted.TLabel")
-        if done:
+        if self.app._closing:
+            return
+        word = lambda k: "copy" if k == 1 else "copies"
+        if stopped:
+            msg = (f"Stopped. {len(done)} {word(len(done))} moved to the {TRASH_NAME}. "
+                   f"The other {len(self.extras) - len(done)} weren't touched.")
+            left = len(self.extras) - len(done)
+            ask_prompt(self.app, "■  Stopped", "Stopped safely", [(f"{len(done):,}", f"moved to the {TRASH_NAME}"),
+                                                                    (f"{left:,}", "not touched")],
+                       f"Nothing was left half done. You can get the moved ones back from the {TRASH_NAME}."
+                       + (f"\n\n{len(errors)} couldn't be moved." if errors else ""), (("OK", True),))
+        else:
+            msg = f"Done. {len(done)} {word(len(done))} moved to the {TRASH_NAME}."
+            if errors:
+                msg += f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15])
+            messagebox.showinfo("Finished", msg)
+        self.app.status.config(text=("■  " if stopped else "✓  ") + msg.splitlines()[0],
+                               style="Done.TLabel" if done and not stopped else "Muted.TLabel")
+        if stopped:  # what's gone from its spot drops off the list; the rest stays for another go
+            self.refresh()
+        elif done:
             self.clear_after_run()
 
 
@@ -3437,6 +3828,12 @@ class App(tk.Tk):
         self.status.pack(side="left")
         self.undo_btn = ttk.Button(bar, text="↶  Undo Last Action", command=self.undo, state="disabled")
         self.undo_btn.pack(side="right")
+        # shown only while a long job runs (see start_job)
+        self.cancel_btn = ttk.Button(bar, text="Cancel", command=self.cancel_job)
+        self.job_bar = tk.Canvas(bar, width=200, height=10, highlightthickness=0, bd=0)
+        self.bar = bar
+        self.job = None
+        self._closing = False
         self.update_link = ttk.Label(bar, style="Update.TLabel", cursor="hand2")  # shown only if there's a newer tidy
         # a quiet "Check for updates" link in the same spot, for anyone who wants to look right now
         self.check_link = ttk.Label(bar, text="↻  Check for updates", style="Check.TLabel", cursor="hand2")
@@ -3557,6 +3954,16 @@ class App(tk.Tk):
         update_settings(self.settings, lambda s: s.update(last_preset=preset_name, last_rules=rules))
 
     def on_close(self):
+        if self.job:  # never close in the middle of a file: stop safely first, then close
+            if self._closing or not ask_prompt(
+                    self, "■  Still working", "Stop and close tidy?", (),
+                    f"tidy is still {self.job['verb'].lower()}. It stops between files: what's already done stays "
+                    "done, and nothing is left half done.", (("Keep working", False), ("Stop and close", True)),
+                    cancel_value=False):
+                return
+            self._closing = True
+            self.cancel_job()
+            return  # _poll_job calls on_close again once the job has stopped
         # keep any edits made after loading a preset; if the boxes changed, it's no longer that preset
         rules = self.files_tab.rules.get()
         changes = {"last_rules": rules}
@@ -3818,38 +4225,125 @@ class App(tk.Tk):
     def current_tab(self):
         return self.tabs[self.current]
 
-    def execute(self, plan, copying=False):
-        """Run (src, dst) moves/renames/copies. Returns how many succeeded."""
-        log, errors = [], []
-        for src, dst in plan:
-            try:
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
-                if src.lower() == dst.lower():
-                    if copying or src == dst:
-                        continue
-                    rename_case_only(src, dst)
-                else:
-                    dst = unique_path(dst)
-                    if copying:
-                        (shutil.copytree if os.path.isdir(src) else shutil.copy2)(src, dst)
-                    else:
-                        shutil.move(src, dst)
-                log.append((src, dst, copying))
-            except Exception as e:
-                errors.append(f"{os.path.basename(src)}: {e}")
+    def execute(self, plan, copying=False, on_done=None, verb=None):
+        """Run (src, dst) moves/renames/copies in the background, with a Cancel button at the bottom.
+        on_done(finished, kept) is called on the window's thread afterwards: finished is False if Cancel was
+        pressed, kept is the (src, dst) pairs that were done and kept (empty if the user put them back)."""
+        verb = verb or ("Copying" if copying else "Moving")
 
-        self.undo_log = log
-        self.undo_btn.config(state="normal" if log else "disabled")
-        msg = f"Done. {len(log)} items {'copied' if copying else 'changed'}."
-        if errors:
-            msg += f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15])
-        messagebox.showinfo("Finished", msg)
-        self.status.config(text="✓  " + msg.splitlines()[0], style="Done.TLabel" if log else "Muted.TLabel")
-        if not copying:
-            mapping = [(s, d) for s, d, _ in log]
-            for t in self.tabs:
-                t.remap(mapping)
-        return len(log)
+        def work(stop, progress):
+            return run_plan(plan, copying, stop, progress)
+
+        def finish(result):
+            log, errors, stopped = result
+            self.undo_log = log
+            self.undo_btn.config(state="normal" if log else "disabled")
+            if not copying:
+                mapping = [(s, d) for s, d, _ in log]
+                for t in self.tabs:
+                    t.remap(mapping)
+            if self._closing:
+                return
+            n, total = len(log), len(plan)
+            past = {"Copying": "copied", "Renaming": "renamed"}.get(verb, "moved")
+            if stopped:
+                head = f"Stopped. {n:,} of {total:,} items were {past}."
+                self.status.config(text="■  " + head, style="Muted.TLabel")
+                stats = [(f"{n:,}", past), (f"{total - n:,}", "not touched")]
+                problems = f"\n\n{len(errors)} couldn't be done." if errors else ""
+                if n and ask_prompt(self, "■  Stopped", f"Stopped safely after {n:,} of {total:,}", stats,
+                                    f"Nothing was left half done. Put the {n:,} back the way they were, or keep them? "
+                                    "(Undo Last Action still works later.)" + problems,
+                                    (("Keep them", False), ("Put them back", True)), cancel_value=False):
+                    self.undo()
+                    log = []
+                elif not n:
+                    ask_prompt(self, "■  Stopped", "Stopped before anything changed", (),
+                               "Every file is just as it was." + problems, (("OK", True),))
+            else:
+                msg = f"Done. {n} items {'copied' if copying else 'changed'}."
+                if errors:
+                    msg += f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15])
+                messagebox.showinfo("Finished", msg)
+                self.status.config(text="✓  " + msg.splitlines()[0], style="Done.TLabel" if log else "Muted.TLabel")
+            if on_done:
+                on_done(not stopped, [(s, d) for s, d, _c in log])
+
+        self.start_job(verb, len(plan), work, finish)
+
+    # ---- long jobs: they run in the background so the window stays awake and Cancel can be pressed
+    def start_job(self, verb, total, work, finish):
+        """work(stop, progress) runs in a background thread and must not touch the window. finish(result) runs
+        here afterwards. Cancel only asks work to stop; work checks between files, so nothing is left half done."""
+        job = self.job = {"verb": verb, "progress": (0, total), "stop": threading.Event(), "result": None,
+                          "done": threading.Event(), "finish": finish}
+
+        def run():
+            try:
+                job["result"] = work(job["stop"].is_set, lambda d, t: job.update(progress=(d, t)))
+            finally:
+                job["done"].set()
+        for t in self.tabs:
+            t.go_btn.state(["disabled"])
+        self.undo_btn.state(["disabled"])
+        self.status.config(text=f"{verb}...", style="Muted.TLabel")
+        threading.Thread(target=run, daemon=True).start()
+        self.after(60, self._poll_job, job, True)
+
+    def _poll_job(self, job, first=False):
+        if not job["done"].is_set():
+            if first:  # only jobs that take a moment get the bar and Cancel, so quick ones don't flicker
+                self._hidden = [(w, w.pack_info()) for w in self.bar.pack_slaves() if w is not self.status]
+                for w, _info in self._hidden:
+                    w.pack_forget()
+                self.cancel_btn.config(text="Cancel", state="normal")
+                self.cancel_btn.pack(side="right")
+                self.job_bar.pack(side="right", padx=(0, 16))
+            done, total = job["progress"]
+            self.draw_job_bar(done / total if total else 0)
+            if not job["stop"].is_set():
+                self.status.config(text=f"{job['verb']} {min(done + 1, total):,} of {total:,}", style="Muted.TLabel")
+            self.after(100, self._poll_job, job)
+            return
+        if self.cancel_btn.winfo_ismapped():
+            self.cancel_btn.pack_forget()
+            self.job_bar.pack_forget()
+            for w, info in getattr(self, "_hidden", ()):
+                info.pop("in", None)
+                w.pack(**info)
+        self.job = None
+        for t in self.tabs:
+            t.go_btn.state(["!disabled"])
+        if self.undo_log:
+            self.undo_btn.state(["!disabled"])
+        if job["result"] is not None:
+            job["finish"](job["result"])
+        if self._closing:
+            self.on_close()
+
+    def draw_job_bar(self, frac):
+        """A slim rounded progress line, like the one in the update prompt."""
+        bar = self.job_bar
+        bar.configure(bg=C["bg"])
+        w = int(bar["width"])
+        bar.delete("all")
+        bar.create_line(5, 5, w - 5, 5, width=6, capstyle="round", fill=C["border"])
+        if frac > 0:
+            bar.create_line(5, 5, 5 + max(1, (w - 10) * min(frac, 1)), 5, width=6, capstyle="round", fill=C["accent"])
+
+    def cancel_job(self):
+        job = self.job
+        if job and not job["stop"].is_set():
+            job["stop"].set()
+            self.cancel_btn.config(text="Stopping...", state="disabled")
+            self.status.config(text="Stopping safely after the current file", style="Muted.TLabel")
+
+    def busy(self):
+        """True (and says so) while a long job runs, so nothing new starts on top of it."""
+        if self.job:
+            self.status.config(text="Busy: wait for this to finish, or press Cancel", style="Warn.TLabel")
+            return True
+        return False
 
     # ---- update notice: one quiet check on launch, nothing shown unless there's a newer version
     def _check_for_update(self):
@@ -3920,7 +4414,7 @@ class App(tk.Tk):
         self.undo_btn.config(state="disabled")
 
     def undo(self):
-        if not self.undo_log:
+        if not self.undo_log or self.job:
             return
         problems, restored = 0, []
         for src, dst, was_copy in reversed(self.undo_log):
