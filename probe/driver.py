@@ -34,7 +34,19 @@ def walk(w, top, d):
 
 
 def beat():
+    cmd = os.path.join(out, "cmd.py")
+    if os.path.exists(cmd):
+        code = open(cmd).read()
+        os.remove(cmd)
+        t0 = time.time()
+        try:
+            exec(code, {"app": app, "tidy": tidy, "os": os})
+        except Exception as e:
+            log.write(f"CMD ERROR {e!r}\n")
+        log.write(f"CMD took {time.time() - t0:.2f}s\n")
+        last[0] = time.time()
     now = time.time()
+    gap = now - last[0]
     worst[0] = max(worst[0], now - last[0])
     last[0] = now
     tops = [w for w in app.winfo_children() if isinstance(w, tk.Toplevel)]
@@ -54,7 +66,11 @@ def beat():
     with open(os.path.join(out, "coords.tmp"), "w") as fh:
         json.dump(d, fh)
     os.replace(os.path.join(out, "coords.tmp"), os.path.join(out, "coords.json"))
-    log.write(f"{now:.2f} tab={app.current} home={app.home_showing} grab={g} tops={[str(t) for t in tops]} "
+    try:
+        order = app.tk.call("wm", "stackorder", ".")
+    except Exception:
+        order = "?"
+    log.write(f"{now:.2f} gap={gap:.2f} order={order} viewable={[t.winfo_viewable() for t in tops]} tab={app.current} home={app.home_showing} grab={g} tops={[str(t) for t in tops]} "
               f"focus={f} worstgap={worst[0]:.2f}\n")
     log.flush()
     app.after(200, beat)

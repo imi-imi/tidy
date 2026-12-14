@@ -46,7 +46,7 @@ click "About"; sleep 1.5
 T=$(python -c "import json;d=json.load(open('$OUT/coords.json'));t=[v for k,v in d.items() if k.startswith('TOP')][0];print(t[0]+18, t[1]-14)")
 cliclick "c:${T% *},${T#* }"; shot "About closed with red button"
 check_tabs "after About red button"
-click "Rename Files"; sleep 0.5; click "Presets"; shot "presets menu"
+click "Rename Files"; sleep 0.5; p=$(xy "Add prefix"); cliclick "c:$((${p%,*}+150)),${p#*,}" t:"T_"; click "Presets"; shot "presets menu"
 click "＋  Save"; shot "save preset dialog"
 cliclick t:"probe"; cliclick kp:return; shot "saved preset"
 check_tabs "after Save preset"
@@ -58,7 +58,26 @@ for i in 1 2 3 4 5 6; do click "Rename Files"; sleep 0.15; click "Rename Folders
 shot "after rapid switching"
 for i in 1 2 3; do click "About"; sleep 0.8; click "Close"; sleep 0.5; click "Rename Folders"; sleep 0.4; done
 check_tabs "after About x3"
+
+echo "=== big folder scenarios"
+mkdir -p /tmp/big/sub; for i in $(seq 1 3000); do : > /tmp/big/IMG_$i.jpg; done; for i in $(seq 1 200); do mkdir -p /tmp/big/sub/f$i; done
+cmd() { echo "$1" > $OUT/cmd.py; sleep 2; grep "CMD" $OUT/beat.log | tail -1; }
+cmd 'app.show_tab(0); app.on_drop(["/tmp/big"]); app.show_tab(2); app.on_drop(["/tmp/big"]); app.show_tab(3); app.on_drop(["/tmp/big"]); app.show_tab(1); app.on_drop([os.path.join("/tmp/big/sub", n) for n in os.listdir("/tmp/big/sub")]); app.show_home()'
+shot "loaded 3000 files in tabs" 4
+for i in 1 2 3; do click "Rename Files"; sleep 0.6; click "Rename Folders"; sleep 0.6; click "Create Folders"; sleep 0.6; click "Duplicates"; sleep 0.6; click "Home"; sleep 0.6; done
+shot "switching tabs with 3000 files"
+click "Rename Files"; sleep 1
+for i in 1 2 3; do osascript -e 'tell application "Finder" to activate'; sleep 1; p=$(xy "Rename Files"); cliclick "c:$p"; sleep 1.5; done
+shot "switching apps away and back x3"
+click "Columns"; sleep 1; click "Stacked"; sleep 1; click "Columns"; shot "layout switch with files"
+click "Aa"; sleep 1; cliclick kp:esc; click "Duplicates"; shot "duplicates"
+echo "=== About behind main window"
+click "About"; sleep 1.5; osascript -e 'tell application "Finder" to activate'; sleep 1
+osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is '$PID') to true'; sleep 1
+SHOTS=1 shot "About after app switch"
+p=$(xy "Home"); cliclick "c:$p"; SHOTS=1 shot "clicked main window with About open"
+click "Close"; check_tabs "after About app switch"
 SHOTS=1 shot "final"
 echo "=== app log"; cat $OUT/app.log
-echo "=== beat log tail"; tail -5 $OUT/beat.log
+echo "=== beat log"; grep -v "gap=0.[0-3]" $OUT/beat.log | tail -150
 kill $PID
