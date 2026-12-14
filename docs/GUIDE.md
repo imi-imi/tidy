@@ -51,7 +51,9 @@ On macOS 14 or older you can instead right-click tidy in Applications, choose **
 - **`{date}`** in any box becomes the file's date, like `2026-03-14`. **Date from** (shown in the Photography Workflow, or once a box has `{date}`) picks which date:
   - **Date taken** (default): the day the photo was taken, read from the camera's info inside the file (JPG, HEIC, PNG, WebP, TIFF and most raw files like CR2, CR3, NEF, ARW, DNG). Files without it use their date modified.
   - **Date modified:** when the file was last changed. Photos copied or downloaded from a phone or the cloud often all get the same date modified, so Date taken usually works better.
+  - **Date created:** when the file arrived on this computer. Copying or downloading resets it, so it's often the copy date.
   - **Today:** today's date for every file.
+  - With Date taken, the line under the preview says how many files have no date taken (videos, screenshots, edited exports), so you know which ones used their date modified.
 - **Frame numbers** in image sequences stay at the end: `plate.1001.exr` + `_v001` = `plate_v001.1001.exr`.
 - **Live preview:** changes show in green before anything is touched.
 - **Name clash warning:** if a new name is already taken, the preview shows it in yellow with the real name it will get (like `Barrel (1).fbx`).

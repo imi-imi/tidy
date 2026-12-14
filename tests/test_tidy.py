@@ -450,6 +450,17 @@ class DateTakenTests(unittest.TestCase):
         self.assertEqual(tidy.rename_file("IMG_0042.jpg", r, p, "modified"), f"{modified}_0042.jpg")
         self.assertEqual(tidy.rename_file("IMG_0042.jpg", r, p, "today"), f"{today}_0042.jpg")
 
+    def test_date_created_and_missing_count(self):
+        p = self.jpeg("IMG_0042.jpg", exif_block())
+        clip = self.write("clip.mov", b"no exif here")
+        r = rules(pre="{date}_")
+        created = tidy.file_created(p)
+        self.assertRegex(created, r"^\d{4}-\d\d-\d\d$")
+        self.assertEqual(tidy.rename_file("IMG_0042.jpg", r, p, "created"), f"{created}_IMG_0042.jpg")
+        self.assertEqual(tidy.missing_date_taken([p, clip], r, "taken"), 1)
+        self.assertEqual(tidy.missing_date_taken([p, clip], r, "modified"), 0)  # only counts with Date taken
+        self.assertEqual(tidy.missing_date_taken([p, clip], rules(pre="x_"), "taken"), 0)  # only when {date} is used
+
     def test_date_taken_falls_back_to_date_modified(self):
         p = self.write("clip.mov", b"no exif here")
         modified = tidy.time.strftime("%Y-%m-%d", tidy.time.localtime(1773489600))

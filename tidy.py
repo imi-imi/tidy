@@ -437,7 +437,7 @@ def file_date(path):
 
 
 # Where {date} comes from. Saved in settings as date_from.
-DATE_SOURCES = (("taken", "Date taken"), ("modified", "Date modified"), ("today", "Today"))
+DATE_SOURCES = (("taken", "Date taken"), ("modified", "Date modified"), ("created", "Date created"), ("today", "Today"))
 DEFAULT_DATE_SOURCE = "taken"
 DATE_HINT = "No camera date? Uses date modified"
 EXIF_DATE_RE = re.compile(rb"((?:19|20)\d\d):(0[1-9]|1[0-2]):(0[1-9]|[12]\d|3[01]) [0-2]\d:[0-5]\d:[0-5]\d")
@@ -543,12 +543,32 @@ def date_taken(path):
 
 def date_for(path, source=DEFAULT_DATE_SOURCE):
     """The date {date} becomes for this file: Date taken (date modified if the file has none),
-    Date modified, or None for Today."""
+    Date modified, Date created, or None for Today."""
     if source == "today" or not path:
         return None  # apply_rename then uses today
     if source == "taken" and os.path.isfile(path):
         return date_taken(path) or file_date(path)
+    if source == "created":
+        return file_created(path) or file_date(path)
     return file_date(path)
+
+
+def file_created(path):
+    """When the file was created on this computer, as 2026-03-14. Copying or downloading a file resets it.
+    Windows and Mac keep it; Linux doesn't, so there it's the date modified."""
+    try:
+        st = os.stat(path)
+        t = getattr(st, "st_birthtime", None) or (st.st_ctime if os.name == "nt" else st.st_mtime)
+        return time.strftime("%Y-%m-%d", time.localtime(t))
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def missing_date_taken(paths, r, date_from):
+    """How many of these files have no date taken, so {date} uses their date modified instead."""
+    if date_from != "taken" or not any(DATE_TOKEN in (v or "") for v in r.values()):
+        return 0
+    return sum(1 for p in paths if os.path.isfile(p) and not date_taken(p))
 
 
 def apply_rename(stem, r, date=None, ext=""):
@@ -591,7 +611,7 @@ FRAME_RE = re.compile(r"^(.+?)(\.\d+)$")  # image sequences: Barrel.0001.exr, sh
 
 def rename_file(filename, r, path=None, date_from=DEFAULT_DATE_SOURCE):
     """path (optional) is where the file is now, so {date} can use the file's own date
-    (date_from: "taken", "modified" or "today", see DATE_SOURCES).
+    (date_from: "taken", "modified", "created" or "today", see DATE_SOURCES).
     A frame number before the extension stays at the end: plate.1001.exr + _v001 = plate_v001.1001.exr"""
     stem, ext = os.path.splitext(filename)
     m = FRAME_RE.match(stem)
@@ -2288,8 +2308,11 @@ class Tab(ttk.Frame):
             self.refresh()
         self._last_key = key
 
-    def set_summary(self, text, missing=0, clashes=0):
+    def set_summary(self, text, missing=0, clashes=0, no_taken=0):
         self.clashes = clashes
+        if no_taken:
+            text += (f"   ·   {no_taken} {'file has' if no_taken == 1 else 'files have'} no date taken, "
+                     "so {date} uses date modified")
         if clashes:
             text += f"   ·   {clashes} {'name' if clashes == 1 else 'names'} already taken (shown in yellow)"
         if missing:
@@ -2297,7 +2320,7 @@ class Tab(ttk.Frame):
             self.missing_btn.pack(side="right", padx=(0, 10))
         else:
             self.missing_btn.pack_forget()
-        self.summary.config(text=text, style="Warn.TLabel" if (missing or clashes) else "Summary.TLabel")
+        self.summary.config(text=text, style="Warn.TLabel" if (missing or clashes or no_taken) else "Summary.TLabel")
 
     def remove_missing(self):
         self.items = [p for p in self.items if os.path.exists(p)]
@@ -2391,7 +2414,8 @@ class RenameFilesTab(Tab):
                              tags=tags_for(i, new != old))
         clashes = find_clashes(self.plan)
         mark_clashes(t, "F::", clashes)
-        self.set_summary(f"{len(self.plan)} of {len(self.items)} files will be renamed", missing, len(clashes))
+        no_taken = missing_date_taken(self.items, r, date_from)
+        self.set_summary(f"{len(self.plan)} of {len(self.items)} files will be renamed", missing, len(clashes), no_taken)
 
 
 # ---------------------------------------------------------------- tab 2: rename folders
