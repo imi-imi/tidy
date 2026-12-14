@@ -329,6 +329,110 @@ class UndoHelperTests(unittest.TestCase):
         self.assertEqual(os.listdir(self.dir), ["barrel.fbx"])
 
 
+class UndoStepsTests(unittest.TestCase):
+    """Undo runs as a background job: it puts moves back, sends copies to the Trash, and can be cancelled."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.trash = os.path.join(self.dir, "_trash")
+        os.mkdir(self.trash)
+        self._move_to_trash = tidy.move_to_trash
+        tidy.move_to_trash = self.fake_trash
+        self.trash_works = True
+
+    def tearDown(self):
+        tidy.move_to_trash = self._move_to_trash
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def fake_trash(self, path):
+        if not self.trash_works:
+            raise OSError("This drive has no Recycle Bin")
+        shutil.move(path, os.path.join(self.trash, os.path.basename(path)))
+
+    def p(self, name):
+        return os.path.join(self.dir, *name.split("/"))
+
+    def make(self, name, text="data"):
+        os.makedirs(os.path.dirname(self.p(name)), exist_ok=True)
+        with open(self.p(name), "w") as f:
+            f.write(text)
+
+    def read(self, name):
+        with open(self.p(name)) as f:
+            return f.read()
+
+    def run_and_undo(self, plan, copying=False, stop=None):
+        log, errors, _ = tidy.run_plan([(self.p(a), self.p(b)) for a, b in plan], copying)
+        self.assertEqual(errors, [])
+        return log, tidy.undo_steps(log, stop)
+
+    def test_moves_go_back_and_the_made_folder_goes(self):
+        self.make("Barrel_01.fbx")
+        self.make("Barrel_02.fbx")
+        log, (restored, left, errors, stopped) = self.run_and_undo(
+            [("Barrel_01.fbx", "Barrel/Barrel_01.fbx"), ("Barrel_02.fbx", "Barrel/Barrel_02.fbx")])
+        self.assertEqual((left, errors, stopped), ([], [], False))
+        self.assertEqual(sorted(os.listdir(self.dir)), ["Barrel_01.fbx", "Barrel_02.fbx", "_trash"])
+        self.assertEqual(sorted(restored), sorted((dst, src) for src, dst, _c in log))
+
+    def test_copies_go_to_the_trash_not_deleted_for_good(self):
+        self.make("rock.fbx", "mesh")
+        _log, (restored, left, errors, _stopped) = self.run_and_undo([("rock.fbx", "Rock/rock.fbx")], copying=True)
+        self.assertEqual((restored, left, errors), ([], [], []))
+        self.assertEqual(os.listdir(self.trash), ["rock.fbx"])  # can still be got back
+        self.assertFalse(os.path.exists(self.p("Rock")))
+        self.assertEqual(self.read("rock.fbx"), "mesh")  # the original is untouched
+
+    def test_no_trash_deletes_only_an_unchanged_copy(self):
+        self.trash_works = False  # like a USB stick
+        self.make("same.png", "pixels")
+        self.make("edited.png", "pixels")
+        log, _errors, _ = tidy.run_plan([(self.p("same.png"), self.p("out/same.png")),
+                                         (self.p("edited.png"), self.p("out/edited.png"))], copying=True)
+        with open(self.p("out/edited.png"), "w") as f:
+            f.write("painted over after copying")
+        _restored, left, errors, _stopped = tidy.undo_steps(log)
+        self.assertEqual(left, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("edited.png", errors[0])
+        self.assertEqual(os.listdir(self.p("out")), ["edited.png"])  # the changed copy was kept
+        self.assertEqual(self.read("out/edited.png"), "painted over after copying")
+
+    def test_copy_already_gone_counts_as_undone(self):
+        self.make("a.txt")
+        log, _errors, _ = tidy.run_plan([(self.p("a.txt"), self.p("b.txt"))], copying=True)
+        os.remove(self.p("b.txt"))
+        self.assertEqual(tidy.undo_steps(log), ([], [], [], False))
+
+    def test_cancel_stops_between_items_and_keeps_the_rest_for_later(self):
+        for n in ("a", "b", "c"):
+            self.make(n + ".txt")
+        plan = [(self.p(n + ".txt"), self.p(n + "_new.txt")) for n in ("a", "b", "c")]
+        log, _errors, _ = tidy.run_plan(plan)
+        calls = []
+
+        def stop():
+            calls.append(1)
+            return len(calls) > 1  # let one item go back, then press Cancel
+        restored, left, errors, stopped = tidy.undo_steps(log, stop)
+        self.assertTrue(stopped)
+        self.assertEqual(errors, [])
+        self.assertEqual(restored, [(self.p("c_new.txt"), self.p("c.txt"))])  # newest first
+        self.assertEqual(left, log[:2])  # Undo again finishes these
+        self.assertEqual(tidy.undo_steps(left)[1:], ([], [], False))
+        self.assertEqual(sorted(os.listdir(self.dir)), ["_trash", "a.txt", "b.txt", "c.txt"])
+
+    def test_taken_old_name_is_reported_not_replaced(self):
+        self.make("Props.txt", "old")
+        log, _errors, _ = tidy.run_plan([(self.p("Props.txt"), self.p("Props_v2.txt"))])
+        self.make("Props.txt", "someone made a new one")
+        restored, left, errors, stopped = tidy.undo_steps(log)
+        self.assertEqual((restored, left, stopped), ([], [], False))
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(self.read("Props.txt"), "someone made a new one")
+        self.assertEqual(self.read("Props_v2.txt"), "old")
+
+
 class VersionTests(unittest.TestCase):
     def test_app_version_matches_version_file(self):
         with open(os.path.join(ROOT, "VERSION"), encoding="utf-8") as f:

@@ -127,7 +127,7 @@ Each Workflow (except General) comes with one built-in starter, based on the mos
 ## Everything else
 
 - **Drag and drop:** drop files or folders onto the window to add them to the tab you're on.
-- **Undo Last Action** puts everything back.
+- **Undo Last Action** puts everything back: renamed and moved items get their old names and places, and copies go to the Recycle Bin (Mac: Trash), so you can still get one back if you changed it. On a drive with no Recycle Bin (USB sticks, network drives), a copy is removed only if it's still exactly the same as the original; one you changed stays put. A big Undo shows a progress bar and a **Cancel** button: Cancel stops between files, and pressing Undo again puts back the rest.
 - **Missing files:** files that were moved, renamed or deleted outside tidy show in red and are skipped.
 - The list clears after each run.
 - **Theme:** the icon button at the top right picks System, Light, Deep Slate or Dark. System follows your computer's setting. Your choice is remembered.

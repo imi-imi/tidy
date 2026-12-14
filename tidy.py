@@ -822,12 +822,70 @@ def rename_case_only(src, dst):
         raise
 
 
-def move_back(dst, src):
+def move_back(dst, src, stop=None):
     """Undo one move/rename: put dst back at src. Never moves it INTO a folder that now has the old name,
-    and never replaces something that now has the old name."""
+    and never replaces something that now has the old name. stop: see move_file (a move to another drive
+    can be cancelled partway, and then the item stays where it is)."""
     if os.path.lexists(src):
         raise FileExistsError(f"something called {os.path.basename(src)} is there now")
-    shutil.move(dst, src)
+    move_file(dst, src, stop)
+
+
+def same_contents(a, b, stop=None):
+    """True if files a and b hold exactly the same bytes."""
+    return os.path.getsize(a) == os.path.getsize(b) and _digest(a, stop=stop) == _digest(b, stop=stop)
+
+
+def remove_copy(original, copy, stop=None):
+    """Undo one copy: the copy goes to the Recycle Bin / Trash, so it can be got back if it was changed since.
+    Where there's no Recycle Bin (USB sticks, network drives), a file is deleted only if it still matches the
+    original byte for byte, so nothing is lost. Otherwise it stays, and OSError says why."""
+    if not os.path.lexists(copy):
+        return  # already gone
+    try:
+        move_to_trash(copy)
+        return
+    except OSError:
+        pass
+    if os.path.isfile(copy) and os.path.isfile(original) and same_contents(original, copy, stop):
+        os.remove(copy)
+        return
+    raise OSError(f"couldn't move it to the {TRASH_NAME}, and it may have been changed since, so tidy left it")
+
+
+def undo_steps(log, stop=None, progress=None):
+    """Put back what run_plan did (log holds its (src, dst, was_copy) items), newest first. Runs in the
+    background: stop() is checked between items (and inside big ones), so Cancel never leaves one half done.
+    Returns (restored, left, errors, stopped):
+      restored  (now, back) pairs of what moved back, so the lists can follow them
+      left      the log items that weren't reached (Cancel), in their first order, so Undo can finish later
+      errors    "name: why" for items that couldn't be put back"""
+    restored, errors = [], []
+    todo = list(reversed(log))
+    for i, (src, dst, was_copy) in enumerate(todo):
+        if stop and stop():
+            return restored, list(reversed(todo[i:])), errors, True
+        if progress:
+            progress(i, len(todo))
+        try:
+            if was_copy:
+                remove_copy(src, dst, stop)
+            else:
+                if src.lower() == dst.lower():
+                    rename_case_only(dst, src)
+                else:
+                    move_back(dst, src, stop)
+                restored.append((dst, src))
+            folder = os.path.dirname(dst)
+            if folder != os.path.dirname(src) and os.path.isdir(folder) and not os.listdir(folder):
+                os.rmdir(folder)
+        except Cancelled:
+            return restored, list(reversed(todo[i:])), errors, True
+        except Exception as e:
+            errors.append(f"{os.path.basename(dst)}: {e}")
+    if progress:
+        progress(len(todo), len(todo))
+    return restored, [], errors, False
 
 
 # ---- long jobs: a warning before big ones, and a Cancel that only ever stops between files
@@ -4750,33 +4808,44 @@ class App(tk.Tk):
         self.undo_btn.config(state="disabled")
 
     def undo(self):
-        if not self.undo_log or self.job:
+        """Put the last action back, in the background with a progress bar and Cancel, like any long job.
+        Moved and renamed items go back to their old names; copies go to the Recycle Bin / Trash."""
+        if not self.undo_log or self.busy():
             return
-        problems, restored = 0, []
-        for src, dst, was_copy in reversed(self.undo_log):
-            try:
-                if was_copy:
-                    (shutil.rmtree if os.path.isdir(dst) else os.remove)(dst)
-                elif src.lower() == dst.lower():
-                    rename_case_only(dst, src)
-                else:
-                    move_back(dst, src)
-                if not was_copy:
-                    restored.append((dst, src))
-                folder = os.path.dirname(dst)
-                if folder != os.path.dirname(src) and os.path.isdir(folder) and not os.listdir(folder):
-                    os.rmdir(folder)
-            except Exception:
-                problems += 1
-        for t in self.tabs:
-            t.remap(restored)  # only what really went back
-        self.undo_log = []
-        self.undo_btn.config(state="disabled")
-        msg = "Last action was undone." + (f" {problems} items couldn't be restored (their old name is taken now, "
-                                              "or they're open in another app)." if problems else "")
-        self.status.config(text="↶  " + msg, style="Muted.TLabel")
-        messagebox.showinfo("Undone", msg)
+        log = list(self.undo_log)
 
+        def work(stop, progress):
+            return undo_steps(log, stop, progress)
+
+        def finish(result):
+            restored, left, errors, stopped = result
+            for t in self.tabs:
+                t.remap(restored)  # only what really went back
+            self.undo_log = left  # after Cancel, Undo can put back the rest later
+            self.undo_btn.config(state="normal" if left else "disabled")
+            if self._closing:
+                return
+            done = len(log) - len(left) - len(errors)
+            stats = [(f"{done:,}", "undone")]
+            problems = ""
+            if errors:
+                stats.append((f"{len(errors):,}", "couldn't be"))
+                more = f"\n...and {len(errors) - 8:,} more" if len(errors) > 8 else ""
+                problems = "\n\nThese stayed as they are:\n" + "\n".join(errors[:8]) + more
+            if stopped:
+                stats.append((f"{len(left):,}", "not yet"))
+                self.status.config(text=f"■  Undo stopped. {done:,} of {len(log):,} undone.", style="Muted.TLabel")
+                ask_prompt(self, "■  Stopped", "Undo stopped safely", stats,
+                           "Nothing was left half done. Press Undo Last Action again to put back the rest."
+                           + problems, (("OK", True),))
+                return
+            self.status.config(text="↶  Last action was undone." + (f" {len(errors):,} couldn't be." if errors else ""),
+                               style="Muted.TLabel")
+            ask_prompt(self, "↶  Undone", "Last action was undone" if not errors else "Undone, with a few problems",
+                       stats if errors else (), problems.strip() or "Everything is back the way it was.",
+                       (("OK", True),))
+
+        self.start_job("Undoing", len(log), work, finish)
 
 if __name__ == "__main__":
     App().mainloop()
