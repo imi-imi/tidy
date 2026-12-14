@@ -8,7 +8,8 @@ jobs:
       fail-fast: false
       matrix:
         ref: [main]
-        delay: ["0.4", "0.15"]
+
+
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,7 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install --quiet tkinterdnd2 certifi pillow && brew install cliclick
+      - run: python -m pip install --quiet tkinterdnd2 certifi pillow pyobjc-framework-Quartz && brew install cliclick
       - run: python -c "import tkinter;print(tkinter.Tcl().eval('info patchlevel'))"; sw_vers
-      - run: D=${{ matrix.delay }} bash probe/stress.sh
+      - run: bash probe/real.sh
         timeout-minutes: 10

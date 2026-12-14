@@ -50,6 +50,7 @@ def beat():
     worst[0] = max(worst[0], now - last[0])
     last[0] = now
     tops = [w for w in app.winfo_children() if isinstance(w, tk.Toplevel)]
+    d0 = {"WIN": [app.winfo_rootx(), app.winfo_rooty(), app.winfo_width(), app.winfo_height()]}
     try:
         g = app.grab_current()
     except Exception as e:
@@ -58,7 +59,7 @@ def beat():
         f = app.focus_get()
     except Exception as e:
         f = "err"
-    d = {}
+    d = d0
     walk(app, ".", d)
     for t in tops:
         walk(t, str(t), d)
@@ -70,12 +71,14 @@ def beat():
         order = app.tk.call("wm", "stackorder", ".")
     except Exception:
         order = "?"
-    log.write(f"{now:.2f} gap={gap:.2f} order={order} viewable={[t.winfo_viewable() for t in tops]} tab={app.current} home={app.home_showing} grab={g} tops={[str(t) for t in tops]} "
+    log.write(f"{now:.2f} gap={gap:.2f} order={order} viewable={[t.winfo_viewable() for t in tops]} status={app.status.cget("text")[:30]!r} tab={app.current} home={app.home_showing} grab={g} tops={[str(t) for t in tops]} "
               f"focus={f} worstgap={worst[0]:.2f}\n")
     log.flush()
     app.after(200, beat)
 
 
+_drop = app.on_drop
+app.on_drop = lambda paths: (print("DROP", paths, flush=True), _drop(paths))
 app.bind_all("<KeyPress>", lambda e: log.write(f"KEY {e.keysym} on {e.widget}\n"), add="+")
 app.bind_all("<ButtonPress>", lambda e: log.write(f"CLICK on {e.widget}\n"), add="+")
 app.after(200, beat)
