@@ -351,6 +351,8 @@ class TypePrefixAndDateTests(unittest.TestCase):
     TYPES = "SM_ .fbx .obj, T_ .png .tga"
 
     def test_parse_type_prefixes(self):
+        self.assertEqual(tidy.parse_type_prefixes("SM_ = .fbx .obj, T_=.png"),
+                         {".fbx": "SM_", ".obj": "SM_", ".png": "T_"})  # with = between, as the note shows
         self.assertEqual(tidy.parse_type_prefixes("SM_ .fbx obj, T_ .PNG, lonely"),
                          {".fbx": "SM_", ".obj": "SM_", ".png": "T_"})
 

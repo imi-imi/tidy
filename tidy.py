@@ -443,7 +443,7 @@ WORKFLOWS = [
      "blurb": "Mesh, texture and material prefixes",
      "folders": {"group_by": "similar", "parts": 1, "ignore": "SM_, SK_, T_, M_, MI_", "prefixes": ""},
      "starter": {"name": "Type prefixes (SM_, T_, M_)",
-                 "rules": {"types": "SM_ .fbx .obj .blend .ma .mb .max, T_ .png .tga .exr .tif, M_ .mat .sbsar"}}},
+                 "rules": {"types": "SM_ = .fbx .obj .blend .ma .mb .max, T_ = .png .tga .exr .tif, M_ = .mat .sbsar"}}},
     {"id": "photo", "name": "Photography", "group": "Creative",
      "blurb": "Date-first names, a folder per day",
      "folders": {"group_by": "similar", "parts": 3, "ignore": "", "prefixes": ""},
@@ -496,11 +496,11 @@ DATE_TOKEN = "{date}"  # typed into a box, becomes the file's date, like 2026-03
 
 
 def parse_type_prefixes(text):
-    """'SM_ .fbx .obj, T_ .png' -> {'.fbx': 'SM_', '.obj': 'SM_', '.png': 'T_'}.
-    Each comma-separated group is a prefix followed by the file types it goes on."""
+    """'SM_ = .fbx .obj, T_ = .png' -> {'.fbx': 'SM_', '.obj': 'SM_', '.png': 'T_'}.
+    Each comma-separated group is a prefix followed by the file types it goes on; the = is optional."""
     out = {}
     for group in (text or "").split(","):
-        parts = group.split()
+        parts = group.replace("=", " ").split()
         if len(parts) < 2:
             continue
         for ext in parts[1:]:
@@ -1764,7 +1764,9 @@ class RuleBox:
         made = {"find": [], "all_btn": None, "find_head": None}
         notes = dict(self.notes)
         if show_types:
-            notes["types"] = ("Each file type gets its own prefix:\nSM_ .fbx .obj, T_ .png .tga\n"
+            notes["types"] = ("Type a prefix = the file types it goes on:\n"
+                              "SM_ = .fbx .obj, T_ = .png .tga\n"
+                              "Barrel.fbx → SM_Barrel.fbx\n"
                               "Files that already start with it are skipped.")
 
         def group(where, heading, rows):

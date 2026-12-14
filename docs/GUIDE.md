@@ -48,7 +48,7 @@ On macOS 14 or older you can instead right-click tidy in Applications, choose **
 The Rename box has three groups: **Add to the name**, **Find & replace** and **Rename all**.
 
 - **Prefix and suffix:** add text to the start or end of every name. Suffixes go before the extension: `Barrel` + `_LOD0` = `Barrel_LOD0.fbx`.
-- **Prefix by type:** each kind of file gets its own prefix. Type the prefix, then the file types it's for, like `SM_ .fbx .obj, T_ .png .tga`: meshes get `SM_`, textures get `T_`. Files that already start with it are skipped.
+- **Prefix by type:** each kind of file gets its own prefix. Type the prefix, `=`, then the file types it goes on, with a comma before the next one: `SM_ = .fbx .obj, T_ = .png .tga` turns `Barrel.fbx` into `SM_Barrel.fbx` and `Wood.png` into `T_Wood.png`. (The `=` is optional, so older setups like `SM_ .fbx` still work.) Files that already start with it are skipped.
 - **Find and replace:** change text anywhere in the name.
 - **Rename all:** type a **New name** like `BirthdayParty` and every file gets it plus a number: `BirthdayParty_001.jpg`, `BirthdayParty_002.jpg`... Add prefix, Add suffix, Prefix by type and `{date}` still work (`{date}_` as prefix gives `2025-06-14_BirthdayParty_001.jpg`). Find & replace is turned off while Rename all has a name.
   - **Numbers** picks how numbers look (`_001`, `_01`, `-001` or ` 001`; more digits if there are over 999 files) and the order: **Name order (A to Z)** or **Oldest first (date taken)**. The preview lists the files in that order.
