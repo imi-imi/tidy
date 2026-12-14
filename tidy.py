@@ -1472,9 +1472,10 @@ def set_theme(root, mode):
     s.configure("Tagline.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(9), "bold"))
     s.configure("AboutTagline.TLabel", background=C["card"], foreground=C["accent2"], font=(F, pt(10), "bold"))
     s.configure("Badge.TLabel", background=C["card"], foreground=C["on_accent"], font=(F, pt(9), "bold"), padding=(12, 4))
-    s.configure("PromptTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, pt(14), "bold"))
-    s.configure("PromptNote.TLabel", background=C["card"], foreground=C["muted"], font=(F, pt(10)))
-    s.configure("StatNum.TLabel", background=C["card"], foreground=C["text"], font=(F, pt(20), "bold"))
+    # the safe-cancel prompts: compact, and their text follows the Aa size like the rest of what you read
+    s.configure("PromptTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, fs(11), "bold"))
+    s.configure("PromptNote.TLabel", background=C["card"], foreground=C["muted"], font=(F, fs(9)))
+    s.configure("StatNum.TLabel", background=C["card"], foreground=C["text"], font=(F, fs(14), "bold"))
     s.configure("StatLine.TFrame", background=C["border"])
     s.configure("Pill.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, pt(9), "bold"), padding=(12, 5))
     s.configure("Summary.TLabel", background=C["bg"], foreground=C["muted"], font=(F, fs(10)))
@@ -2405,25 +2406,26 @@ class Prompt(tk.Toplevel):
         except tk.TclError:
             pass
         panel = popup_panel(self, expand=True)
-        body = ttk.Frame(panel, style="CardIn.TFrame", padding=(26, 22))
+        wrap = int(320 * TEXT["factor"])  # wider with bigger text, so lines break in the same places
+        body = ttk.Frame(panel, style="CardIn.TFrame", padding=(20, 16))
         body.pack(fill="both", expand=True)
         ttk.Label(body, text=badge, style="Badge.TLabel").pack(anchor="w")
-        ttk.Label(body, text=title, style="PromptTitle.TLabel", wraplength=420, justify="left").pack(anchor="w", pady=(14, 0))
+        ttk.Label(body, text=title, style="PromptTitle.TLabel", wraplength=wrap, justify="left").pack(anchor="w", pady=(10, 0))
         if stats:  # big numbers side by side, each with a small word under it
             row = ttk.Frame(body, style="CardIn.TFrame")
-            row.pack(anchor="w", pady=(16, 0))
+            row.pack(anchor="w", pady=(10, 0))
             for i, (num, word) in enumerate(stats):
                 if i:
-                    ttk.Frame(row, style="StatLine.TFrame", width=1).pack(side="left", fill="y", padx=22)
+                    ttk.Frame(row, style="StatLine.TFrame", width=1).pack(side="left", fill="y", padx=16)
                 box = ttk.Frame(row, style="CardIn.TFrame")
                 box.pack(side="left")
                 ttk.Label(box, text=num, style="StatNum.TLabel").pack(anchor="w")
                 ttk.Label(box, text=word, style="CardHint.TLabel").pack(anchor="w")
         if note:
-            ttk.Label(body, text=note, style="PromptNote.TLabel", wraplength=420, justify="left").pack(
-                anchor="w", pady=(16, 0))
+            ttk.Label(body, text=note, style="PromptNote.TLabel", wraplength=wrap, justify="left").pack(
+                anchor="w", pady=(10, 0))
         btns = ttk.Frame(body, style="CardIn.TFrame")
-        btns.pack(fill="x", pady=(22, 0))
+        btns.pack(fill="x", pady=(16, 0))
         for i, (text, value) in enumerate(reversed(buttons)):  # the last one is the main button, at the right
             ttk.Button(btns, text=text, style="CardAccent.TButton" if i == 0 else "Card.TButton",
                        command=lambda v=value: self.close(v)).pack(side="right", padx=(0 if i == 0 else 0, 0 if i == 0 else 8))
