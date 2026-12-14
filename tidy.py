@@ -1252,6 +1252,11 @@ def set_theme(root, mode):
     s.configure("AboutFree.TLabel", background=C["card"], foreground=C["yellow"], font=(F, pt(10), "bold"))
     s.configure("AboutLink.TLabel", background=C["card"], foreground=C["accent2"], font=(F, pt(10)))
     s.configure("Update.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(10)))
+    s.configure("Check.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(9), "underline"))
+    s.configure("CheckBusy.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, pt(9)))
+    s.configure("CheckFail.TLabel", background=C["bg"], foreground=C["red"], font=(F, pt(9)))
+    s.configure("CheckHover.TLabel", background=C["bg"], foreground=C["accent"], font=(F, pt(9), "underline"))
+    s.configure("CheckOk.TLabel", background=C["bg"], foreground=C["green"], font=(F, pt(9)))
     s.configure("UpdateHover.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(10), "underline"))
     s.configure("AboutLinkHover.TLabel", background=C["card"], foreground=C["accent2"], font=(F, pt(10), "underline"))
 
@@ -3076,6 +3081,13 @@ class App(tk.Tk):
         self.undo_btn = ttk.Button(bar, text="↶  Undo Last Action", command=self.undo, state="disabled")
         self.undo_btn.pack(side="right")
         self.update_link = ttk.Label(bar, style="Update.TLabel", cursor="hand2")  # shown only if there's a newer tidy
+        # a quiet "Check for updates" link in the same spot, for anyone who wants to look right now
+        self.check_link = ttk.Label(bar, text="↻  Check for updates", style="Check.TLabel", cursor="hand2")
+        self.check_link.bind("<Button-1>", lambda _e: self.check_now())
+        self.check_link.bind("<Enter>", lambda _e: self._checking is None and self.check_link.configure(style="CheckHover.TLabel"))
+        self.check_link.bind("<Leave>", lambda _e: self._checking is None and self.check_link.configure(style="Check.TLabel"))
+        self.check_link.pack(side="right", padx=(0, 16))
+        self._checking = None
         # an update parks the previous version beside this one; tidy removes it once that copy has closed
         self.after(5000, lambda: threading.Thread(target=clean_up_old_copy, daemon=True).start())
         if self.settings.get("check_updates", True):
@@ -3411,15 +3423,49 @@ class App(tk.Tk):
         elif found:
             self.show_update(*found)
 
-    def show_update(self, version, url, files=None):
+    def show_update(self, version, url, files=None, ask=True):
+        self.check_link.pack_forget()  # the "tidy X is out" link takes its place
         link = self.update_link
         link.configure(text=f"⬆  tidy {version} is out. Get it")
         link.bind("<Button-1>", lambda _e: not self.popup_open() and UpdateDialog(self, version, url, files))
         link.bind("<Enter>", lambda _e: link.configure(style="UpdateHover.TLabel"))
         link.bind("<Leave>", lambda _e: link.configure(style="Update.TLabel"))
         link.pack(side="right", padx=(0, 16))
-        if self.settings.get("skipped_version") != version:
+        if ask and self.settings.get("skipped_version") != version:
             self.after(1500, self.ask_update, version, url, 20, files)
+
+    # ---- "Check for updates" link: asks GitHub now (also when the check on launch is turned off)
+    def check_now(self):
+        if self._checking is not None:
+            return  # already looking
+        check = self._checking = {"latest": None}  # filled in by the background thread
+        self.check_link.configure(text="Checking for updates…", style="CheckBusy.TLabel", cursor="")
+        threading.Thread(target=lambda: check.update(latest=fetch_latest() or False), daemon=True).start()
+        self.after(300, self._poll_check, check, 50)  # gives up after about 15 seconds
+
+    def _poll_check(self, check, tries):
+        latest = check["latest"]
+        if latest is None and tries > 0:
+            self.after(300, self._poll_check, check, tries - 1)
+            return
+        newer = newer_release(latest) if latest else None
+        if newer:  # same as the check on launch: the link, and the prompt (even for a version skipped before)
+            self._checking = None
+            self.show_update(*newer, ask=False)
+            if not self.popup_open():
+                UpdateDialog(self, *newer)
+            return
+        if latest:
+            text, style = f"✓  You're on the latest version ({APP_VERSION})", "CheckOk.TLabel"
+        else:
+            text, style = "Couldn't connect. Check your internet and try again", "CheckFail.TLabel"
+        self.check_link.configure(text=text, style=style)
+        self.after(6000, self._reset_check_link, check)
+
+    def _reset_check_link(self, check):
+        if self._checking is check:
+            self._checking = None
+            self.check_link.configure(text="↻  Check for updates", style="Check.TLabel", cursor="hand2")
 
     def ask_update(self, version, url, tries, files=None):
         """Show the update prompt, but not on top of another window (like Choose your Workflow) or menu."""
