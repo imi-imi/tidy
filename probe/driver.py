@@ -1,0 +1,64 @@
+"""Runs tidy with a heartbeat log and writes where every labelled widget is, so a script can click it."""
+import json, os, sys, time
+import tkinter as tk
+sys.path.insert(0, os.getcwd())
+import tidy
+
+out = sys.argv[1]
+app = tidy.App()
+log = open(os.path.join(out, "beat.log"), "w")
+last = [time.time()]
+worst = [0.0]
+
+
+def label(w):
+    try:
+        t = w.cget("text")
+    except Exception:
+        return None
+    return str(t).strip() or None
+
+
+def walk(w, top, d):
+    try:
+        if not w.winfo_ismapped():
+            return
+    except tk.TclError:
+        return
+    t = label(w)
+    if t:
+        d.setdefault(t.split("\n")[0][:30], [w.winfo_rootx() + w.winfo_width() // 2,
+                                              w.winfo_rooty() + w.winfo_height() // 2, top])
+    for c in w.winfo_children():
+        walk(c, top, d)
+
+
+def beat():
+    now = time.time()
+    worst[0] = max(worst[0], now - last[0])
+    last[0] = now
+    tops = [w for w in app.winfo_children() if isinstance(w, tk.Toplevel)]
+    try:
+        g = app.grab_current()
+    except Exception as e:
+        g = f"err {e}"
+    try:
+        f = app.focus_get()
+    except Exception as e:
+        f = "err"
+    d = {}
+    walk(app, ".", d)
+    for t in tops:
+        walk(t, str(t), d)
+        d["TOP" + str(t)] = [t.winfo_rootx(), t.winfo_rooty(), t.winfo_width(), t.winfo_height(), t.winfo_viewable()]
+    with open(os.path.join(out, "coords.tmp"), "w") as fh:
+        json.dump(d, fh)
+    os.replace(os.path.join(out, "coords.tmp"), os.path.join(out, "coords.json"))
+    log.write(f"{now:.2f} tab={app.current} home={app.home_showing} grab={g} tops={[str(t) for t in tops]} "
+              f"focus={f} worstgap={worst[0]:.2f}\n")
+    log.flush()
+    app.after(200, beat)
+
+
+app.after(200, beat)
+app.mainloop()

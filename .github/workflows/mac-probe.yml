@@ -1,0 +1,21 @@
+name: Mac freeze probe (temporary)
+on:
+  push:
+    branches: [probe/mac-freeze-2]
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [main, fix/mac-freeze-2]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: git fetch origin ${{ matrix.ref }} && git checkout FETCH_HEAD -- tidy.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet tkinterdnd2 certifi pillow && brew install cliclick
+      - run: python -c "import tkinter;print(tkinter.Tcl().eval('info patchlevel'))"; sw_vers
+      - run: bash probe/run.sh
+        timeout-minutes: 10
