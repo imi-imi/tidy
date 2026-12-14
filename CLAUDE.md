@@ -42,6 +42,19 @@ Windows build: `build_exe.bat` (PyInstaller `--onefile --windowed`). There is no
 - **Settings keys are backward compatible.** Example: the Deep Slate palette key stays `"grey"` and old text sizes are mapped via `OLD_TEXT_SIZES`. Don't rename saved keys.
 - **Plain-language writing.** Code comments, docstrings, UI text and docs are written for non-technical readers. Match that tone, and update `docs/GUIDE.md` when user-facing behavior changes.
 
+## UI style
+
+Every new screen, panel, popup or control must look like the rest of tidy. Use the existing building blocks instead of plain Tk or system widgets:
+
+- **Colors:** only from `C` (filled from `PALETTES` by `set_theme`), never hard-coded hex. Check new UI in all three themes (Dark, Light, Deep Slate) and after switching theme live.
+- **Panels:** `card()` for rounded panels with a title and hint. Reuse the named ttk styles (`Accent.TButton`, `Card.TButton`, `Ghost.TButton`, `CardHint.TLabel`, `Muted.TLabel`, ...) before adding a new one; new styles go in `set_theme` so they recolor with the theme.
+- **Questions and menus:** `ask_prompt()` (the `Prompt` class) for questions and confirmations, `PopupMenu` for dropdowns and right-click menus. Not `messagebox` or `tk.Menu`. The remaining `messagebox` calls are older code waiting to be switched over, not a pattern to copy.
+- **Popups:** build borderless popups on `popup_panel()` and call `round_corners()`, like `Prompt` and `UpdateDialog` do, so corners are rounded on both Windows and Mac.
+- **Text size:** body text (lists, boxes, labels, hints) uses `fs()` so the Aa slider scales it. Buttons, tabs, header and menus use `pt()`.
+- **Layouts:** new tab content must work in both Columns and Stacked layouts (`Tab.arrange`) and at the minimum window size (`WINDOW_MIN`).
+- **Both platforms:** check Mac and Windows differences (right-click via `RIGHT_CLICK`, see-through popup corners, font scaling).
+- **Wording:** short, friendly, plain-language button and message text that matches the existing UI.
+
 ## Git branches
 
 - Name branches after the work, in short kebab-case with a type prefix: `feature/find-duplicates`, `fix/mac-freeze`, `docs/short-readme`.
