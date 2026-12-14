@@ -29,8 +29,8 @@ except ImportError:  # some Pythons come without tkinter; the logic tested here 
 import tidy  # noqa: E402
 
 
-def rules(pre="", suf="", find="", repl="", types=""):
-    return {"pre": pre, "suf": suf, "find": find, "repl": repl, "types": types}
+def rules(pre="", suf="", find="", repl="", types="", all="", num="", order=""):
+    return {"pre": pre, "suf": suf, "find": find, "repl": repl, "types": types, "all": all, "num": num, "order": order}
 
 
 class RenameTests(unittest.TestCase):
@@ -465,6 +465,81 @@ class DateTakenTests(unittest.TestCase):
         p = self.write("clip.mov", b"no exif here")
         modified = tidy.time.strftime("%Y-%m-%d", tidy.time.localtime(1773489600))
         self.assertEqual(tidy.rename_file("clip.mov", rules(pre="{date}_"), p, "taken"), f"{modified}_clip.mov")
+
+class RenameAllTests(unittest.TestCase):
+    """Rename all: every name becomes one base name plus a number."""
+    setUp, tearDown = DateTakenTests.setUp, DateTakenTests.tearDown
+    write, jpeg = DateTakenTests.write, DateTakenTests.jpeg
+
+    def test_base_name_and_number(self):
+        r = rules(all="BirthdayParty")
+        self.assertEqual(tidy.rename_file("IMG_4410.JPG", r, n=1, total=3), "BirthdayParty_001.JPG")
+        self.assertEqual(tidy.rename_file("random (2).jpeg", r, n=12, total=40), "BirthdayParty_012.jpeg")
+
+    def test_more_digits_for_many_files(self):
+        self.assertEqual(tidy.number_text(7, 1500, "_001"), "_0007")
+        self.assertEqual(tidy.number_text(7, 20, "_01"), "_07")
+        self.assertEqual(tidy.number_text(7, 20, "-001"), "-007")
+        self.assertEqual(tidy.number_text(7, 20, " 001"), " 007")
+        self.assertEqual(tidy.number_text(7, 20, ""), "_007")  # empty = the first style
+
+    def test_prefix_suffix_and_date_still_apply(self):
+        r = rules(all="Party", pre="{date}_", suf="_edit")
+        self.assertEqual(tidy.apply_rename("DSC_1", r, "2026-03-14", n=2, total=9), "2026-03-14_Party_002_edit")
+        types = rules(all="Crate", types="SM_ .fbx, T_ .png")
+        self.assertEqual(tidy.rename_file("old.fbx", types, n=1, total=2), "SM_Crate_001.fbx")
+
+    def test_find_replace_is_not_used(self):
+        r = rules(all="Party", find="Party", repl="X")
+        self.assertEqual(tidy.rename_file("a.jpg", r, n=1, total=1), "Party_001.jpg")
+
+    def test_blank_base_name_changes_nothing(self):
+        self.assertEqual(tidy.rename_file("a.jpg", rules(all="   "), n=1, total=1), "a.jpg")
+
+    def test_numbers_in_name_order(self):
+        paths = [self.write(n, b"x") for n in ("IMG_10.jpg", "IMG_2.jpg", "img_1.jpg")]
+        order, nums = tidy.numbering(paths, rules(all="P"))
+        self.assertEqual([os.path.basename(p) for p in order], ["img_1.jpg", "IMG_2.jpg", "IMG_10.jpg"])
+        self.assertEqual(nums[order[2]], (3, 3, False))
+
+    def test_numbers_oldest_first(self):
+        late = self.jpeg("A.jpg", exif_block(taken="2024:07:21 20:00:00"))
+        early = self.jpeg("B.jpg", exif_block(taken="2024:07:21 09:15:00"))
+        no_exif = self.write("C.png", b"x", stamp=1000000000)  # 2001: date modified, so it comes first
+        order, nums = tidy.numbering([late, early, no_exif], rules(all="P", order="taken"))
+        self.assertEqual(order, [no_exif, early, late])
+        self.assertEqual(nums[late], (3, 3, False))
+
+    def test_image_sequence_shares_one_number(self):
+        paths = [self.write(n, b"x") for n in ("plate.1001.exr", "plate.1002.exr", "ref.jpg")]
+        order, nums = tidy.numbering(paths, rules(all="Shot"))
+        self.assertEqual(sorted(nums.values()), [(1, 2, True), (1, 2, True), (2, 2, False)])
+        self.assertEqual(tidy.rename_file("plate.1002.exr", rules(all="Shot"), n=1, total=2), "Shot_001.1002.exr")
+
+    def test_missing_files_get_no_number(self):
+        here = self.write("a.jpg", b"x")
+        order, nums = tidy.numbering([here, os.path.join(self.dir, "gone.jpg")], rules(all="P"))
+        self.assertEqual(nums, {here: (1, 1, False)})
+
+    def test_lone_name_ending_in_dot_number_is_not_a_frame(self):
+        p = self.write("WhatsApp Image 2025-06-14 at 17.12.03.jpeg", b"x")
+        _order, nums = tidy.numbering([p], rules(all="Party"))
+        self.assertEqual(tidy.rename_file(os.path.basename(p), rules(all="Party"), p, "taken", *nums[p]),
+                         "Party_001.jpeg")
+
+    def test_off_without_a_base_name(self):
+        paths = ["b", "a"]
+        self.assertEqual(tidy.numbering(paths, rules()), (["b", "a"], {}))
+
+    def test_numbered_names_never_clash(self):
+        paths = [self.write(n, b"x") for n in ("x.jpg", "y.jpg", "z.jpg")]
+        r = rules(all="Party")
+        order, nums = tidy.numbering(paths, r)
+        plan = [(p, os.path.join(self.dir, tidy.rename_file(os.path.basename(p), r, p, "taken", *nums[p])))
+                for p in order]
+        self.assertEqual(tidy.find_clashes(plan), {})
+        self.assertEqual(len({d for _s, d in plan}), 3)
+
 
 class WorkflowTests(unittest.TestCase):
     def test_workflows_are_well_formed(self):

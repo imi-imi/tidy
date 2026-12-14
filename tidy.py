@@ -485,7 +485,13 @@ def get_workflow(wid):
 
 
 # ---------------------------------------------------------------- rename logic
-RULE_KEYS = ("pre", "suf", "find", "repl", "types")
+RULE_KEYS = ("pre", "suf", "find", "repl", "types", "all", "num", "order")
+# "Rename all": every name becomes the typed base name plus a number, like BirthdayParty_001.
+# How the number looks ("" = the first one); the label shows it after the base name.
+NUMBER_STYLES = ("_001", "_01", "-001", " 001")
+# Which file gets 1, 2, 3...  ("" = the first one)
+FIND_HEADING = "Find & replace"
+NUMBER_ORDERS = (("name", "Name order (A to Z)"), ("taken", "Oldest first (date taken)"))
 DATE_TOKEN = "{date}"  # typed into a box, becomes the file's date, like 2026-03-14
 
 
@@ -515,12 +521,13 @@ def file_date(path):
 DATE_SOURCES = (("taken", "Date taken"), ("modified", "Date modified"), ("created", "Date created"), ("today", "Today"))
 DEFAULT_DATE_SOURCE = "taken"
 DATE_HINT = "No camera date? Uses date modified"
-EXIF_DATE_RE = re.compile(rb"((?:19|20)\d\d):(0[1-9]|1[0-2]):(0[1-9]|[12]\d|3[01]) [0-2]\d:[0-5]\d:[0-5]\d")
+EXIF_DATE_RE = re.compile(rb"((?:19|20)\d\d):(0[1-9]|1[0-2]):(0[1-9]|[12]\d|3[01])( [0-2]\d:[0-5]\d:[0-5]\d)")
 _taken_cache = {}
 
 
 def _tiff_date(f, base):
-    """Date taken from a TIFF/Exif block that starts at `base` in the open file f, as 2026-03-14 (or None).
+    """Date and time taken from a TIFF/Exif block that starts at `base` in the open file f,
+    as 2026-03-14 18:05:09 (or None).
     Looks for DateTimeOriginal (then DateTimeDigitized) in the Exif folder of tags and the first folder."""
     def read(off, n):
         f.seek(base + off)
@@ -547,7 +554,7 @@ def _tiff_date(f, base):
         if typ != 2 or not 19 <= n <= 64:
             return None
         m = EXIF_DATE_RE.match(read(struct.unpack(order + "I", val)[0], n))
-        return f"{m.group(1).decode()}-{m.group(2).decode()}-{m.group(3).decode()}" if m else None
+        return f"{m.group(1).decode()}-{m.group(2).decode()}-{m.group(3).decode()}{m.group(4).decode()}" if m else None
 
     ifd0 = tags(struct.unpack(order + "I", read(4, 4))[0])
     folders = [ifd0]
@@ -601,7 +608,13 @@ def _read_date_taken(path):
 
 
 def date_taken(path):
-    """When the photo was taken, from its Exif data, as 2026-03-14. None if the file doesn't say.
+    """The day the photo was taken, from its Exif data, as 2026-03-14. None if the file doesn't say."""
+    t = time_taken(path)
+    return t[:10] if t else None
+
+
+def time_taken(path):
+    """When the photo was taken, from its Exif data, as 2026-03-14 18:05:09. None if the file doesn't say.
     Remembered per file, so the preview doesn't read every photo again on each keypress."""
     try:
         st = os.stat(path)
@@ -646,15 +659,52 @@ def missing_date_taken(paths, r, date_from):
     return sum(1 for p in paths if os.path.isfile(p) and not date_taken(p))
 
 
-def apply_rename(stem, r, date=None, ext=""):
-    """r = dict(pre, suf, find, repl, types). Find/replace first, then the prefix for the file type,
-    then add prefix/suffix. {date} becomes `date` (today if none is given)."""
+def number_text(n, total, style=""):
+    """The number Rename all adds: 7 of 120 with "_001" is _007. More digits if there are more files."""
+    style = style if style in NUMBER_STYLES else NUMBER_STYLES[0]
+    sep = style.rstrip("0123456789")
+    width = max(len(style) - len(sep), len(str(total)))
+    return f"{sep}{n:0{width}d}"
+
+
+def _natural(name):
+    """Sort key that puts IMG_2 before IMG_10."""
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.split(r"(\d+)", name.lower())]
+
+
+def number_order(paths, r):
+    """The paths in the order Rename all numbers them: by name (IMG_2 before IMG_10),
+    or oldest first by date taken (date modified for files without one)."""
+    if r.get("order") == "taken":
+        def when(p):
+            t = time_taken(p) if os.path.isfile(p) else None
+            if not t:
+                try:
+                    t = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(p)))
+                except (OSError, ValueError):
+                    t = "9999"
+            return (t, _natural(os.path.basename(p)))
+        return sorted(paths, key=when)
+    return sorted(paths, key=lambda p: (_natural(os.path.basename(p)), p.lower()))
+
+
+def renames_all(r):
+    return bool((r or {}).get("all", "").strip())
+
+
+def apply_rename(stem, r, date=None, ext="", n=None, total=1):
+    """r = dict(pre, suf, find, repl, types, all, num, order).
+    Rename all (a base name in "all") replaces the whole name with it plus number n (Find/replace is
+    then not used); otherwise Find/replace runs first. Then the prefix for the file type, then add
+    prefix/suffix. {date} becomes `date` (today if none is given)."""
     date = date or time.strftime("%Y-%m-%d")
 
     def fill(text):
         return (text or "").replace(DATE_TOKEN, date)
 
-    if r.get("find"):
+    if renames_all(r):
+        stem = fill(r["all"].strip()) + (number_text(n, total, r.get("num", "")) if n else "")
+    elif r.get("find"):
         stem = re.sub(re.escape(r["find"]), lambda _m: fill(r.get("repl", "")), stem, flags=re.IGNORECASE)
     type_pre = parse_type_prefixes(r.get("types", "")).get(ext.lower()) if ext else None
     if type_pre and not stem.lower().startswith(type_pre.lower()):
@@ -684,18 +734,42 @@ def safe_name(name, fallback):
 FRAME_RE = re.compile(r"^(.+?)(\.\d+)$")  # image sequences: Barrel.0001.exr, shot_plate.1001.exr
 
 
-def rename_file(filename, r, path=None, date_from=DEFAULT_DATE_SOURCE):
+def rename_file(filename, r, path=None, date_from=DEFAULT_DATE_SOURCE, n=None, total=1, keep_frame=True):
     """path (optional) is where the file is now, so {date} can use the file's own date
     (date_from: "taken", "modified", "created" or "today", see DATE_SOURCES).
+    n of total: this file's number for Rename all (keep_frame False: it's not part of an image sequence).
     A frame number before the extension stays at the end: plate.1001.exr + _v001 = plate_v001.1001.exr"""
     stem, ext = os.path.splitext(filename)
-    m = FRAME_RE.match(stem)
+    m = FRAME_RE.match(stem) if keep_frame else None
     base, frame = (m.group(1), m.group(2)) if m else (stem, "")
     date = date_for(path, date_from) if path and any(DATE_TOKEN in (v or "") for v in r.values()) else None
-    new = (apply_rename(base, r, date, ext) or base) + frame
+    new = (apply_rename(base, r, date, ext, n, total) or base) + frame
     if new == stem:
         return filename
     return safe_name(new + ext, filename)
+
+
+def numbering(paths, r):
+    """For Rename all: (paths in numbering order, {path: (n, total, keep_frame)}). Only items that exist
+    get a number. The frames of one image sequence (plate.1001.exr, plate.1002.exr) share one number and
+    keep their frame numbers; a lone file whose name just ends in .03 (like "at 17.12.03.jpeg") doesn't."""
+    if not renames_all(r):
+        return list(paths), {}
+    ordered = number_order(paths, r)
+    keys, key_of, size = {}, {}, {}
+    for p in ordered:
+        if not os.path.exists(p):
+            continue
+        k = p
+        if os.path.isfile(p):
+            stem, ext = os.path.splitext(os.path.basename(p))
+            m = FRAME_RE.match(stem)
+            if m:
+                k = (os.path.normcase(os.path.dirname(p)), m.group(1).lower(), ext.lower())
+        key_of[p] = k
+        size[k] = size.get(k, 0) + 1
+        keys.setdefault(k, len(keys) + 1)
+    return ordered, {p: (keys[k], len(keys), size[k] > 1) for p, k in key_of.items()}
 
 
 def safe_folder_name(name):
@@ -1316,6 +1390,9 @@ def set_theme(root, mode):
     s.configure("Card.TLabel", background=C["card"], foreground=C["text"])
     s.configure("CardTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, pt(11), "bold"))
     s.configure("CardHint.TLabel", background=C["card"], foreground=C["muted"], font=(F, fs(9)))
+    s.configure("CardSection.TLabel", background=C["card"], foreground=C["accent2"], font=(F, fs(9), "bold"))
+    s.map("Card.TLabel", foreground=[("disabled", C["muted"])], background=[("disabled", C["card"])])
+    s.configure("Line.TFrame", background=C["border"])
     s.configure("Muted.TLabel", background=C["bg"], foreground=C["muted"], font=(F, pt(9)))
     s.configure("Done.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, pt(9), "bold"))
     s.configure("Title.TLabel", background=C["bg"], foreground=C["text"], font=(F, pt(18), "bold"))
@@ -1368,7 +1445,7 @@ def set_theme(root, mode):
     s.configure("TEntry", background=C["card"], fieldbackground=C["field"], foreground=C["text"],
                 padding=(10, 6), insertcolor=C["text"])
     s.map("TEntry", background=[("readonly", C["card"])], fieldbackground=[("readonly", C["field"])],
-          foreground=[("readonly", C["muted"])])
+          foreground=[("readonly", C["muted"]), ("disabled", C["muted"])])
 
     for w in ("TCheckbutton", "TRadiobutton"):
         s.configure(w, background=C["card"], foreground=C["text"], focusthickness=0, padding=(0, 3))
@@ -1642,88 +1719,163 @@ class TextSizeSlider:
 
 
 class RuleBox:
-    """Add prefix / Add suffix / Find & replace fields, inside a card."""
+    """The rename boxes, inside a card, in three groups: Add to the name (prefix, suffix, prefix by type),
+    Find & replace, and Rename all (a new base name plus a number)."""
 
-    def __init__(self, parent, title, on_change, hint=None, show_types=False, remember=False):
+    def __init__(self, parent, title, on_change, hint=None, show_types=False, remember=False, show_all=False):
         self.remember = remember  # Rename Files remembers the last preset and boxes between runs
         self.show_date = show_types  # the "Date from" choice is for files (it's where photos have a date taken)
-        # "Prefix by file type" only makes sense for files, so only the Rename Files tab shows it
-        keys = RULE_KEYS if show_types else tuple(k for k in RULE_KEYS if k != "types")
+        # "Prefix by type" only makes sense for files, so only the Rename Files tab shows it.
+        # "Rename all" is for Rename Files and Rename Folders (not for the folders Create Folders makes).
+        skip = (() if show_types else ("types",)) + (() if show_all else ("all", "num", "order"))
+        keys = tuple(k for k in RULE_KEYS if k not in skip)
         self.vars = {k: tk.StringVar() for k in keys}
         # The card is built twice, once per layout, and both copies share the same boxes' text.
         # Switching layout then only swaps which copy shows: nothing gets rebuilt or re-arranged.
         self.cards = {}
         for columns in (True, False):
-            self.cards[columns] = self.build(parent, title, hint, show_types, columns)
+            self.cards[columns] = self.build(parent, title, hint, show_types, show_all, columns)
         self.columns = False
         self.on_change = on_change
         for v in self.vars.values():
             v.trace_add("write", lambda *_: on_change())
+        if show_all:
+            self.update_all_row()
+            for k in ("all", "num", "order"):
+                self.vars[k].trace_add("write", lambda *_: self.update_all_row())
         if self.show_date:
             self.mark_date_from()
             self.update_date_row()
             for v in self.vars.values():
                 v.trace_add("write", lambda *_: self.update_date_row())
 
-    def build(self, parent, title, hint, show_types, columns):
-        """One copy of the card. Columns: one box per row, for the narrow card on the left.
-        Stacked: two boxes per row (the long layout)."""
+    def build(self, parent, title, hint, show_types, show_all, columns):
+        """One copy of the card. Columns: the groups go top to bottom, for the narrow card on the left.
+        Stacked: the groups sit side by side (the long layout)."""
         # in the Columns layout the card is narrow, so the hint goes under the boxes and wraps
         body = card(parent, title, None if columns else hint)
         body.master.pack_forget()
-        fields = [(ttk.Label(body, text=label, style="Card.TLabel"),
-                   ttk.Entry(body, textvariable=self.vars[key], width=12 if columns else 26))
-                  for label, key in (("Add prefix", "pre"), ("Add suffix", "suf"), ("Find", "find"), ("Replace with", "repl"))]
+        width = 12 if columns else 14
+        made = {"find": [], "all_btn": None, "find_head": None}
+
+        def group(where, heading, rows):
+            """A heading, then label + box rows. rows: (label, var key) or (label, widget maker)."""
+            head = ttk.Label(where, text=heading, style="CardSection.TLabel")
+            head.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 1))
+            if heading == FIND_HEADING:
+                made["find_head"] = head
+            for r, (label, what) in enumerate(rows, start=1):
+                lab = ttk.Label(where, text=label, style="Card.TLabel")
+                lab.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=2)
+                if isinstance(what, str):
+                    w = ttk.Entry(where, textvariable=self.vars[what], width=width)
+                    w.grid(row=r, column=1, sticky="we", pady=2)
+                    if what in ("find", "repl"):
+                        made["find"] += [lab, w]
+                else:
+                    what(where).grid(row=r, column=1, sticky="w", pady=2)
+            where.columnconfigure(1, weight=1)
+
+        def numbers_btn(where):
+            b = ttk.Button(where, style="Ghost.TButton", command=lambda: self.show_numbers(b))
+            made["all_btn"] = b
+            return b
+
+        add_rows = [("Add prefix", "pre"), ("Add suffix", "suf")] + ([("Prefix by type", "types")] if show_types else [])
+        groups = [("Add to the name", add_rows), (FIND_HEADING, [("Find", "find"), ("Replace with", "repl")])]
+        if show_all:
+            groups.append(("Rename all", [("New name", "all"), ("Numbers", numbers_btn)]))
         clear_btn = ttk.Button(body, text="Clear", width=6, style="Ghost.TButton", command=self.clear)
         preset_btn = ttk.Button(body, text="Presets ▾", style="Ghost.TButton", command=self.show_presets)
-        example_text = "Example:  SM_ .fbx .obj, T_ .png .tga   Files that already start with the prefix are skipped."
+        example_text = ("Prefix by type gives each kind of file its own prefix, like  SM_ .fbx .obj, T_ .png .tga."
+                        "  Files that already start with it are skipped.")
         date_row = []
         if self.show_date:  # where {date} comes from; shown for Photography, or when a box has {date}
             date_btn = ttk.Button(body, style="Ghost.TButton", command=lambda: self.show_date_from(date_btn))
             date_row = [ttk.Label(body, text="Date from", style="Card.TLabel"), date_btn]
         if columns:
-            preset_btn.grid(row=0, column=0, sticky="w", pady=(0, 6))
-            clear_btn.grid(row=0, column=1, sticky="e", pady=(0, 6))
-            for r, (label, entry) in enumerate(fields, start=1):
-                label.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
-                entry.grid(row=r, column=1, sticky="we", pady=4)
-            r = len(fields) + 1
-            if show_types:
-                ttk.Label(body, text="Prefix by type", style="Card.TLabel").grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
-                ttk.Entry(body, textvariable=self.vars["types"]).grid(row=r, column=1, sticky="we", pady=4)
-                ttk.Label(body, text=example_text, style="CardHint.TLabel", justify="left", wraplength=300).grid(
-                    row=r + 1, column=0, columnspan=2, sticky="w", pady=(2, 0))
-                r += 2
+            preset_btn.grid(row=0, column=0, sticky="w", pady=(0, 2))
+            clear_btn.grid(row=0, column=1, sticky="e", pady=(0, 2))
+            r = 1
+            for i, (heading, rows) in enumerate(groups):
+                g = ttk.Frame(body, style="CardIn.TFrame")
+                g.grid(row=r, column=0, columnspan=2, sticky="we", pady=(6, 0))
+                group(g, heading, rows)
+                r += 1
+                if show_types and i == 0:
+                    ttk.Label(body, text=example_text, style="CardHint.TLabel", justify="left", wraplength=300).grid(
+                        row=r, column=0, columnspan=2, sticky="w", pady=(0, 2))
+                    r += 1
             if date_row:
-                date_row[0].grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
-                date_row[1].grid(row=r, column=1, sticky="w", pady=4)
+                date_row[0].grid(row=r, column=0, sticky="w", padx=(0, 8), pady=(8, 3))
+                date_row[1].grid(row=r, column=1, sticky="w", pady=(8, 3))
                 r += 1
             if hint:
                 ttk.Label(body, text=hint, style="CardHint.TLabel", wraplength=300, justify="left").grid(
                     row=r, column=0, columnspan=2, sticky="w", pady=(8, 0))
             weights = {1: 1}
         else:
-            for i, (label, entry) in enumerate(fields):
-                r, c = divmod(i, 2)
-                label.grid(row=r, column=c * 2, sticky="w", padx=(0 if c == 0 else 18, 8), pady=4)
-                entry.grid(row=r, column=c * 2 + 1, sticky="we", pady=4)
+            # groups side by side with a thin line between them; Clear and Presets on the right
+            c = 0
+            for i, (heading, rows) in enumerate(groups):
+                if i:
+                    ttk.Frame(body, style="Line.TFrame", width=1).grid(row=0, column=c, sticky="ns", padx=14)
+                    c += 1
+                g = ttk.Frame(body, style="CardIn.TFrame")
+                g.grid(row=0, column=c, sticky="nwe")
+                group(g, heading, rows)
+                body.columnconfigure(c, weight=1)
+                c += 1
+            btns = ttk.Frame(body, style="CardIn.TFrame")
+            btns.grid(row=0, column=c, sticky="ne", padx=(14, 0))
+            clear_btn.pack(in_=btns, anchor="e", pady=(18, 0))
+            preset_btn.pack(in_=btns, anchor="e", pady=(6, 0))
+            clear_btn.lift(btns)  # made before the frame they sit in, so bring them in front of it
+            preset_btn.lift(btns)
+            span = c + 1
+            r = 1
             if show_types:
-                ttk.Label(body, text="Prefix by type", style="Card.TLabel").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=4)
-                ttk.Entry(body, textvariable=self.vars["types"]).grid(row=2, column=1, columnspan=3, sticky="we", pady=4)
-                ttk.Label(body, text=example_text, style="CardHint.TLabel", justify="left", wraplength=560).grid(
-                    row=3, column=1, columnspan=3, sticky="w")
+                ttk.Label(body, text=example_text, style="CardHint.TLabel", justify="left", wraplength=820).grid(
+                    row=r, column=0, columnspan=span, sticky="w", pady=(4, 0))
+                r += 1
             if date_row:
-                date_row[0].grid(row=4, column=0, sticky="w", padx=(0, 8), pady=4)
-                date_row[1].grid(row=4, column=1, sticky="w", pady=4)
-            clear_btn.grid(row=0, column=4, padx=(12, 0))
-            preset_btn.grid(row=1, column=4, padx=(12, 0))
-            weights = {1: 1, 3: 1}
-        for c in range(5):
-            body.columnconfigure(c, weight=weights.get(c, 0))
-        for w in date_row:
+                dr = ttk.Frame(body, style="CardIn.TFrame")
+                dr.grid(row=r, column=0, columnspan=span, sticky="w", pady=(4, 0))
+                date_row[0].pack(in_=dr, side="left", padx=(0, 8))
+                date_row[1].pack(in_=dr, side="left")
+                for w in date_row:
+                    w.lift(dr)
+            weights = {}
+        for c, w in weights.items():
+            body.columnconfigure(c, weight=w)
+        # what update_date_row shows and hides: the label and button, or (Stacked) the row holding both
+        date_toggle = [dr] if date_row and not columns else date_row
+        for w in date_toggle:
             w.grid_remove()  # update_date_row shows it when it's needed
         return {"outer": body.master, "body": body, "preset_btn": preset_btn, "clear_btn": clear_btn,
-                "entries": [e for _l, e in fields], "date_row": date_row}
+                "date_row": date_row, "date_toggle": date_toggle, "find": made["find"], "find_head": made["find_head"], "all_btn": made["all_btn"]}
+
+    # ---- Rename all: the number style and order, and Find & replace turning off while it's used
+    def update_all_row(self):
+        on = renames_all(self.get())
+        style = self.vars["num"].get() if self.vars["num"].get() in NUMBER_STYLES else NUMBER_STYLES[0]
+        order = "oldest first" if self.vars["order"].get() == "taken" else "A to Z"
+        for c in self.cards.values():
+            c["all_btn"].config(text=f"{style.strip()}, {order}  ▾")
+            for w in c["find"]:
+                w.state(["disabled"] if on else ["!disabled"])
+            c["find_head"].config(text=FIND_HEADING + ("  (off while Rename all is used)" if on else ""))
+
+    def show_numbers(self, btn):
+        base = self.vars["all"].get().strip() or "Name"
+        style, order = self.vars["num"].get() or NUMBER_STYLES[0], self.vars["order"].get() or NUMBER_ORDERS[0][0]
+        items = [("How numbers look", None, None)]
+        items += [(f"{base}{s}", lambda s=s: self.vars["num"].set("" if s == NUMBER_STYLES[0] else s), None, None,
+                   s == style) for s in NUMBER_STYLES]
+        items += [("Number them in", None, None)]
+        items += [(label, lambda k=k: self.vars["order"].set("" if k == NUMBER_ORDERS[0][0] else k), None, None,
+                   k == order) for k, label in NUMBER_ORDERS]
+        PopupMenu(btn, items, width=250)
 
     # ---- "Date from": what {date} becomes (Date taken / Date modified / Today), saved in settings
     def date_from(self):
@@ -1741,7 +1893,7 @@ class RuleBox:
         app = self.preset_btn.winfo_toplevel()
         show = getattr(app, "workflow", None) == "photo" or any(DATE_TOKEN in v.get() for v in self.vars.values())
         for c in self.cards.values():
-            for w in c["date_row"]:
+            for w in c["date_toggle"]:
                 w.grid() if show else w.grid_remove()
 
     def show_date_from(self, btn):
@@ -2580,7 +2732,7 @@ class RenameFilesTab(Tab):
     def build(self):
         self.picker = FilePicker(self, self.load)
         self.top = [self.picker.row]
-        self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_types=True, remember=True,
+        self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_types=True, remember=True, show_all=True,
                              hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx.  {date} = the photo's or file's date.")
         self.preview_card("Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.",
                           ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
@@ -2599,14 +2751,15 @@ class RenameFilesTab(Tab):
         r = self.rules.get()
         date_from = self.rules.date_from()
         missing = 0
-        for i, p in enumerate(self.items):
+        items, nums = numbering(self.items, r)  # Rename all: shown in the order they get numbered
+        for i, p in enumerate(items):
             old = os.path.basename(p)
             if not os.path.exists(p):
                 missing += 1
                 t.insert("", "end", iid="F::" + p, text="  " + old, values=(MISSING, os.path.dirname(p)),
                                  tags=tags_for(i, missing=True))
                 continue
-            new = rename_file(old, r, p, date_from)
+            new = rename_file(old, r, p, date_from, *nums.get(p, (None, 1, True)))
             if new != old:
                 self.plan.append((p, os.path.join(os.path.dirname(p), new)))
             t.insert("", "end", iid="F::" + p, text="  " + old,
@@ -2632,7 +2785,7 @@ class RenameFoldersTab(Tab):
         self.count = ttk.Label(row, text="No folders", style="Pill.TLabel")
         self.count.pack(side="right")
         ttk.Button(row, text="Clear List", command=lambda: self.load([], False)).pack(side="right", padx=(0, 10))
-        self.rules = RuleBox(self, "Rename", self.schedule_refresh)
+        self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_all=True)
         self.preview_card("Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.",
                           ("new", "where"), ("Current folder name", "New name", "Location"), (250, 250, 260))
         self.tree.bind("<Delete>", self.drop_selected)
@@ -2666,14 +2819,15 @@ class RenameFoldersTab(Tab):
             return
         r = self.rules.get()
         missing = 0
-        for i, p in enumerate(self.items):
+        items, nums = numbering(self.items, r)  # Rename all: shown in the order they get numbered
+        for i, p in enumerate(items):
             old = os.path.basename(p)
             if not os.path.isdir(p):
                 missing += 1
                 t.insert("", "end", iid="D::" + p, text="  📁  " + old, values=(MISSING, os.path.dirname(p)),
                                  tags=tags_for(i, missing=True))
                 continue
-            new = safe_folder_name(apply_rename(old, r, file_date(p)) or old)
+            new = safe_folder_name(apply_rename(old, r, file_date(p), "", *nums.get(p, (None, 1, True))[:2]) or old)
             if new != old:
                 self.plan.append((p, os.path.join(os.path.dirname(p), new)))
             t.insert("", "end", iid="D::" + p, text="  📁  " + old,
@@ -2811,6 +2965,7 @@ class CreateFoldersTab(Tab):
                 left.extend(groups.pop(k))
 
         frules = self.app.files_tab.rules.get() if self.use_file_rules.get() else None
+        _order, nums = numbering(self.items, frules)  # Rename all numbers the files across all folders
         missing = 0
         for auto in sorted(groups, key=str.lower):
             members = groups[auto]
@@ -2825,7 +2980,8 @@ class CreateFoldersTab(Tab):
                     t.insert(node, "end", iid="F::" + p, text=old, values=(MISSING, ""),
                                      tags=tags_for(i, missing=True))
                     continue
-                new = rename_file(old, frules, p, self.app.files_tab.rules.date_from()) if frules else old
+                new = (rename_file(old, frules, p, self.app.files_tab.rules.date_from(), *nums.get(p, (None, 1, True)))
+                       if frules else old)
                 dst = os.path.join(self.dest_dir or os.path.dirname(p), fname, new)
                 self.plan.append((p, dst))
                 t.insert(node, "end", iid="F::" + p, text=old, values=(new if new != old else "", ""),
@@ -3051,7 +3207,7 @@ class DuplicatesTab(Tab):
 
 # ---------------------------------------------------------------- home page
 HOME_TOOLS = [  # (name, what it does, tab index)
-    ("Rename Files", "Prefixes, suffixes, find & replace, and type prefixes like SM_ and T_.", 0),
+    ("Rename Files", "Prefixes, suffixes, find & replace, or one new name for all of them.", 0),
     ("Rename Folders", "Rename a set of folders, or every folder inside one.", 1),
     ("Create Folders", "Sort files into folders by shared name, like Barrel_01_*.", 2),
     ("Find Duplicates", "Find copies of the same file, even with different names, and clear them out.", 3),
