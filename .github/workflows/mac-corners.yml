@@ -1,0 +1,26 @@
+name: Mac popup corners probe
+on:
+  push:
+    branches: [test/update-popup-corners-mac]
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        which: [before, after]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet tkinterdnd2 certifi pillow
+      - if: matrix.which == 'before'
+        run: git show origin/main:tidy.py > tidy.py
+      - run: |
+          SET="$HOME/Library/Application Support/tidy"; mkdir -p "$SET"
+          echo '{"workflow": "general", "check_updates": false}' > "$SET/settings.json"
+          mkdir -p /tmp/o && python probe/corners.py /tmp/o ${{ matrix.which }}
+        timeout-minutes: 6
