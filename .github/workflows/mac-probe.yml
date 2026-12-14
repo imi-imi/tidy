@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [fix/mac-freeze-2, main]
+        ref: [fix/mac-freeze-2]
         try: [1, 2]
         script: [run.sh]
 

@@ -85,7 +85,7 @@ echo 'import tkinter as tk; w = tk.Toplevel(app); w.geometry("200x100+50+50"); a
 tail -1 $OUT/beat.log | grep -o "grab=[^ ]*"
 click "Rename Folders"; sleep 1; check_tabs "after hidden window held clicks (1 click lost)"
 click "About"; sleep 1.5
-echo 'app._about.lower(app)' > $OUT/cmd.py; sleep 1.5
+echo 'next(w for w in app.winfo_children() if type(w).__name__ == "AboutDialog").lower(app)' > $OUT/cmd.py; sleep 1.5
 SHOTS=1 shot "About pushed behind tidy"
 click "Home"; SHOTS=1 shot "clicked tidy: About should be in front"
 click "Close"; check_tabs "after About was behind"
