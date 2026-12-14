@@ -79,6 +79,16 @@ osascript -e 'tell application "System Events" to set frontmost of (first proces
 SHOTS=1 shot "About after app switch"
 p=$(xy "Home"); cliclick "c:$p"; SHOTS=1 shot "clicked main window with About open"
 click "Close"; check_tabs "after About app switch"
+
+echo "=== hidden window holding clicks"
+echo 'import tkinter as tk; w = tk.Toplevel(app); w.geometry("200x100+50+50"); app.update(); w.grab_set(); w.withdraw()' > $OUT/cmd.py; sleep 2
+tail -1 $OUT/beat.log | grep -o "grab=[^ ]*"
+click "Rename Folders"; sleep 1; check_tabs "after hidden window held clicks (1 click lost)"
+click "About"; sleep 1.5
+echo 'app._about.lower(app)' > $OUT/cmd.py; sleep 1.5
+SHOTS=1 shot "About pushed behind tidy"
+click "Home"; SHOTS=1 shot "clicked tidy: About should be in front"
+click "Close"; check_tabs "after About was behind"
 SHOTS=1 shot "final"
 echo "=== app log"; cat $OUT/app.log
 echo "=== beat log"; grep -v "gap=0.[0-3]" $OUT/beat.log | tail -250
