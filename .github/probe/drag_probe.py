@@ -40,17 +40,19 @@ def drag(label, steps=40):
     for k in range(steps):
         w = 700 + (k % 20) * 15 if (k // 20) % 2 == 0 else 1000 - (k % 20) * 15
         h = 520 + (k % 20) * 9 if (k // 20) % 2 == 0 else 700 - (k % 20) * 9
-        t = time.perf_counter(); settle(w, h); times.append((time.perf_counter() - t) * 1000)
-        time.sleep(0.016)  # a mouse move about every frame
-        app.update()
+        t = time.perf_counter(); settle(w, h); busy = time.perf_counter() - t
+        time.sleep(0.008)  # Windows sends a new size about every 8 ms while you drag
+        t = time.perf_counter(); app.update(); busy += time.perf_counter() - t
+        times.append(busy * 1000)
     settle(980 - len(label), 690)  # end each drag at a new size
     t = time.perf_counter()
     while not page_fits() and time.perf_counter() - t < 3:
         app.update(); time.sleep(0.002)
     app.update()
     catch = (time.perf_counter() - t) * 1000
+    mean = sum(times) / len(times)
     times.sort()
-    print(f"{label:28s} per drag step: median {times[len(times)//2]:6.1f}  p90 {times[int(len(times)*.9)]:6.1f} ms | page catches up {catch:5.0f} ms after you stop", flush=True)
+    print(f"{label:36s} per drag step: mean {mean:6.1f}  median {times[len(times)//2]:6.1f}  p90 {times[int(len(times)*.9)]:6.1f}  max {times[-1]:6.1f} ms | page catches up {catch:5.0f} ms after you stop", flush=True)
 
 for frame in (0, 33, 50):
     if hasattr(tidy, "RESIZE_FRAME_MS"):
