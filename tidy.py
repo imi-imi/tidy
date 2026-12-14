@@ -1317,7 +1317,7 @@ def set_theme(root, mode):
     s.configure("CardTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, pt(11), "bold"))
     s.configure("CardHint.TLabel", background=C["card"], foreground=C["muted"], font=(F, fs(9)))
     s.configure("Muted.TLabel", background=C["bg"], foreground=C["muted"], font=(F, pt(9)))
-    s.configure("Done.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, pt(9), "bold"))
+    s.configure("Done.TLabel", background=C["bg"], foreground=C["green"], font=(F, pt(9), "bold"))
     s.configure("Title.TLabel", background=C["bg"], foreground=C["text"], font=(F, pt(18), "bold"))
     s.configure("Sub.TLabel", background=C["bg"], foreground=C["muted"], font=(F, pt(10)))
     s.configure("Section.TLabel", background=C["bg"], foreground=C["text"], font=(F, pt(13), "bold"))
