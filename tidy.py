@@ -1899,13 +1899,11 @@ def _all_iids(tree, parent=""):
 
 class Dialog(tk.Toplevel):
     """A small window that holds tidy until it closes (Save preset, Choose your Workflow, About).
-    Mac fixes: the hold on the main window is always let go before the dialog closes (closing a Mac dialog
-    that still holds it can leave tidy ignoring every click), and a click on tidy while a dialog waits
-    brings the dialog back in front instead of leaving it hidden (see App._click_anywhere)."""
+    Mac: a click on tidy while a dialog waits brings the dialog back in front instead of leaving it
+    hidden with tidy ignoring every click (see App._click_anywhere)."""
 
     def hold(self):
         """Call last in __init__, once the dialog is laid out and placed."""
-        self.protocol("WM_DELETE_WINDOW", self.destroy)  # the red close button goes through destroy() below
         try:
             self.grab_set()
         except tk.TclError:  # not on screen yet (a Mac can take a moment): try again shortly
@@ -1916,13 +1914,6 @@ class Dialog(tk.Toplevel):
         if self.winfo_exists():
             self.lift()
             (self.focus_lastfor() or self).focus_force()
-
-    def destroy(self):
-        try:
-            self.grab_release()
-        except tk.TclError:
-            pass
-        super().destroy()
 
 
 class TextDialog(Dialog):
