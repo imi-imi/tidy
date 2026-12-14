@@ -3354,7 +3354,7 @@ def place_window(saved, areas, frame=(0, 40)):
 
 
 # ---------------------------------------------------------------- main window
-RESIZE_SETTLE_MS = 120  # how long the window edge has to rest before tidy lays itself out at the new size
+RESIZE_FRAME_MS = 33  # while you drag the window edge, tidy lays itself out at most this often (about 30 times a second)
 
 
 def stop_full_repaints(window):
@@ -3400,11 +3400,12 @@ class App(tk.Tk):
         if self.layout_mode not in LAYOUTS:
             self.layout_mode = DEFAULT_LAYOUT
 
-        # Everything sits on one panel that holds still while you drag the window edge and fills the new
-        # size once you pause (see on_window_resize). Laying the whole window out again on every step
-        # of the drag is what made resizing lag on Windows.
+        # Everything sits on one panel that follows the window edge as you drag it, at most RESIZE_FRAME_MS
+        # apart (see on_window_resize). Laying the whole window out again on every step of the drag, which
+        # Windows sends far more often than the screen can show, is what made resizing lag.
         self.body = ttk.Frame(self)
         self._fit_job = None
+        self._fit_at = 0.0
         self.bind_class("TidyWindow", "<Configure>", self.on_window_resize, add="+")  # the window only, not every widget
 
         head = ttk.Frame(self, padding=(22, 16, 22, 6))
@@ -3756,19 +3757,23 @@ class App(tk.Tk):
         return self.home if getattr(self, "home_showing", True) else self.current_tab()
 
     def on_window_resize(self, e):
-        """While you drag the window edge, everything holds still; it fills the new size once you pause."""
+        """Follow the window edge live, but lay out at most once per RESIZE_FRAME_MS; the last size of a
+        drag always gets laid out."""
         if e.widget is not self:
             return
-        if self._fit_job:
-            self.after_cancel(self._fit_job)
-        if not self.body.place_info().get("width"):  # the first time the window shows: fill it right away
+        if not self.body.place_info().get("width"):  # the first time the window shows
             stop_full_repaints(self)
+        wait = RESIZE_FRAME_MS - (time.monotonic() - self._fit_at) * 1000
+        if wait <= 0:
             self.fit_body()
-        else:
-            self._fit_job = self.after(RESIZE_SETTLE_MS, self.fit_body)
+        elif not self._fit_job:
+            self._fit_job = self.after(int(wait) + 1, self.fit_body)
 
     def fit_body(self):
-        self._fit_job = None
+        if self._fit_job:
+            self.after_cancel(self._fit_job)
+            self._fit_job = None
+        self._fit_at = time.monotonic()
         self.body.place(x=0, y=0, width=self.winfo_width(), height=self.winfo_height())
 
     def fit_page(self, page):
