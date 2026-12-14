@@ -475,17 +475,39 @@ class FolderBarTests(unittest.TestCase):
 
 class TextSizeTests(unittest.TestCase):
     def tearDown(self):
-        tidy.TEXT["factor"] = 1.0
+        tidy.TEXT.update(factor=1.0, screen=1.0)
 
-    def test_sizes_scale_and_unknown_is_default(self):
-        self.assertEqual(tidy.text_factor("default"), 1.0)
-        self.assertEqual(tidy.text_factor("something-new"), 1.0)
-        tidy.TEXT["factor"] = tidy.text_factor("larger")
-        self.assertEqual(tidy.fs(10), round(10 * tidy.BASE_TEXT * 1.3))
+    def test_saved_sizes_snap_to_a_step(self):
+        self.assertEqual(tidy.text_percent(100), 100)
+        self.assertEqual(tidy.text_percent(114), 110)
+        self.assertEqual(tidy.text_percent(999), 150)
+        self.assertEqual(tidy.text_percent(None), tidy.DEFAULT_TEXT_PERCENT)
+        self.assertEqual(tidy.text_percent([1]), tidy.DEFAULT_TEXT_PERCENT)
+        self.assertEqual(tidy.text_percent("something-new"), tidy.DEFAULT_TEXT_PERCENT)
+
+    def test_old_named_sizes_still_load(self):
+        self.assertEqual(tidy.text_percent("small"), 90)
+        self.assertEqual(tidy.text_percent("default"), 100)
+        self.assertEqual(tidy.text_percent("larger"), 130)
+
+    def test_steps_are_even_and_include_recommended(self):
+        steps = tidy.TEXT_STEPS
+        self.assertIn(tidy.DEFAULT_TEXT_PERCENT, steps)
+        self.assertEqual(len({b - a for a, b in zip(steps, steps[1:])}), 1)
+
+    def test_every_step_makes_text_visibly_bigger(self):
+        sizes = []
+        for p in tidy.TEXT_STEPS:
+            tidy.set_text_percent(p)
+            sizes.append(-tidy.fs(10))
+        self.assertTrue(all(b > a for a, b in zip(sizes, sizes[1:])), sizes)
         self.assertEqual(tidy.pt(10), 12)
 
-    def test_default_is_a_known_size(self):
-        self.assertIn(tidy.DEFAULT_TEXT_SIZE, [k for k, _l, _f in tidy.TEXT_SIZES])
+    def test_screen_scale_reads_safely(self):
+        ratio = tidy.windows_scale_ratio()
+        self.assertTrue(0.5 <= ratio <= 2.5)
+        if os.name != "nt":
+            self.assertEqual(ratio, 1.0)
 
 
 class UpdatePromptTests(unittest.TestCase):

@@ -40,7 +40,7 @@ On macOS 14 or older you can instead right-click tidy in Applications, choose **
 
 - tidy opens on **Home**: pick Rename Files, Rename Folders, Create Folders or Find Duplicates, or drop files or a project folder and tidy asks which one to use. The **Home** tab, first in the row of tabs, goes back.
 - The **Layout** switch at the right of the tabs picks **Columns** (rename boxes on the left, the list on the right) or **Stacked** (everything top to bottom). tidy remembers your choice. On Create Folders, Group by and Output stay side by side on top, and Columns puts the folder name boxes beside the preview.
-- **Text size:** the **Aa** button at the top picks Small, Default, Large or Larger, and tidy remembers it. Only the text you read gets bigger (lists, boxes, labels and hints). The window, buttons and tabs keep their size. You can also use Ctrl (Cmd on a Mac) with + and -.
+- **Text size:** the **Aa** button at the top opens a slider from 80% to 150%, in 10% steps, and tidy remembers it. 100% is the size recommended for your screen (on Windows, it follows the display scale Windows recommends). Only the text you read gets bigger (lists, boxes, labels and hints). The window, buttons and tabs keep their size. You can also use Ctrl (Cmd on a Mac) with + and -.
 - The bar under each list shows which folder the files are in, with an **Open** button. The Location column only shows when the files come from more than one folder.
 
 ## Rename Files
