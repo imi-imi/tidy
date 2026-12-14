@@ -638,3 +638,69 @@ class SelfUpdateTests(unittest.TestCase):
         finally:
             proc.kill()
             proc.wait()
+
+
+class DuplicateTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def make(self, rel, data, age=0):
+        path = os.path.normpath(os.path.join(self.dir, rel))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        t = 1_700_000_000 - age * 86400
+        os.utime(path, (t, t))
+        return path
+
+    def test_same_contents_are_found_whatever_the_name(self):
+        big = os.urandom(200_000)  # bigger than the first 64 KB check
+        a = self.make("Barrel.fbx", big, age=10)
+        b = self.make("Exports/Barrel_final.fbx", big, age=1)
+        c = self.make("small.png", b"abc")
+        d = self.make("Old/small copy.png", b"abc")
+        self.make("other.png", b"abd")  # same size, different contents
+        self.make("other2.fbx", big[:-1] + b"!")  # differs only after the first 64 KB
+        self.make("empty1.txt", b"")
+        self.make("empty2.txt", b"")  # empty files aren't copies
+        groups = [g for _k, g in tidy.find_duplicates(tidy.files_in_folder(self.dir, True))]
+        self.assertEqual(sorted(groups), sorted([[a, b], [c, d]]))
+
+    def test_the_original_name_is_kept_then_the_oldest(self):
+        new_original = self.make("Crate.blend", b"x" * 10, age=1)
+        old_copy = self.make("Crate (1).blend", b"x" * 10, age=30)
+        older = self.make("Backup/Crate.blend", b"x" * 10, age=40)
+        (_k, group), = tidy.find_duplicates([old_copy, new_original, older])
+        self.assertEqual(group, [older, new_original, old_copy])
+
+    def test_same_file_loaded_twice_is_not_a_copy(self):
+        a = self.make("a.txt", b"hello")
+        self.assertEqual(tidy.find_duplicates([a, a, os.path.join(self.dir, ".", "a.txt")]), [])
+
+    def test_copy_names(self):
+        for name in ("a (1).png", "a - Copy.png", "a_copy.png", "a copy 2.jpg", "Barrel copy (2).fbx", "a Kopie.txt"):
+            self.assertTrue(tidy.looks_like_copy(name), name)
+        for name in ("acopy.png", "Copyright.txt", "a_v001.exr", "photocopy.jpg", "a (final).png"):
+            self.assertFalse(tidy.looks_like_copy(name), name)
+
+    def test_scan_can_be_stopped(self):
+        self.make("a.bin", b"same")
+        self.make("b.bin", b"same")
+        self.assertEqual(tidy.find_duplicates(tidy.files_in_folder(self.dir), stop=lambda: True), [])
+
+    def test_sizes_read_well(self):
+        self.assertEqual(tidy.human_size(500), "500 bytes")
+        self.assertEqual(tidy.human_size(1536), "1.5 KB")
+        self.assertEqual(tidy.human_size(12.2 * 1024 * 1024), "12.2 MB")
+
+    @unittest.skipUnless(os.name == "nt" or sys.platform == "darwin", "Recycle Bin / Trash is Windows and Mac only")
+    def test_trash_moves_the_file_out_but_keeps_it(self):
+        # the runner's temp folder is on a normal drive, so this really goes to the Recycle Bin / Trash
+        path = self.make("tidy-trash-test.txt", b"put me back")
+        tidy.move_to_trash(path)
+        self.assertFalse(os.path.exists(path))
+
+    def test_trash_refuses_a_missing_file(self):
+        with self.assertRaises(OSError):
+            tidy.move_to_trash(os.path.join(self.dir, "not-here.txt"))

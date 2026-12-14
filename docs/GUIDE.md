@@ -8,6 +8,7 @@ Everything tidy can do, in one place. For the short version, see the [main page]
 - [Rename Files](#rename-files)
 - [Rename Folders](#rename-folders)
 - [Create Folders](#create-folders)
+- [Find Duplicates](#find-duplicates)
 - [Workflows](#workflows)
 - [Presets](#presets)
 - [Everything else](#everything-else)
@@ -37,7 +38,7 @@ On macOS 14 or older you can instead right-click tidy in Applications, choose **
 
 ## Home and layout
 
-- tidy opens on **Home**: pick Rename Files, Rename Folders or Create Folders, or drop files or a project folder and tidy asks which one to use. The **Home** tab, first in the row of tabs, goes back.
+- tidy opens on **Home**: pick Rename Files, Rename Folders, Create Folders or Find Duplicates, or drop files or a project folder and tidy asks which one to use. The **Home** tab, first in the row of tabs, goes back.
 - The **Layout** switch at the right of the tabs picks **Columns** (rename boxes on the left, the list on the right) or **Stacked** (everything top to bottom). tidy remembers your choice. On Create Folders, Group by and Output stay side by side on top, and Columns puts the folder name boxes beside the preview.
 - **Text size:** the **Aa** button at the top picks Small, Default, Large or Larger, and tidy remembers it. Only the text you read gets bigger (lists, boxes, labels and hints). The window, buttons and tabs keep their size. You can also use Ctrl (Cmd on a Mac) with + and -.
 - The bar under each list shows which folder the files are in, with an **Open** button. The Location column only shows when the files come from more than one folder.
@@ -66,6 +67,16 @@ Sort loose files into folders based on their names.
 - **By prefix:** or group by prefixes you type in.
 - **Ignore prefixes** like `SM_`, `T_`, `M_` when comparing names (the 3D Art Workflow fills these in, and you can edit them).
 - **Move or copy** the files, choose where the new folders go, and rename the folders as they're made.
+
+## Find Duplicates
+
+Find copies of the same file and clear out the extras. The tab is called **Duplicates**.
+
+- **Same contents, any name:** tidy compares what's inside the files, so `Barrel.fbx` and `Exports/Barrel_final.fbx` match if they're the same file. Files that only have similar names (like different versions) never match. Empty files are left out.
+- **Subfolders** are included by default, since copies often hide in other folders.
+- **Which copy stays:** the one without "copy" or "(1)" in its name, then the oldest. Double-click any file in the list to keep that one instead.
+- **Where the extras go:** the **Recycle Bin** (Mac: **Trash**), where you can put them back, or one **Duplicates** folder in the folder you scanned, which **Undo** can move back. USB sticks and network drives have no Recycle Bin, so use the Duplicates folder there.
+- Big folders are checked in the background: tidy only reads files that have the same size, so it stays quick.
 
 ## Workflows
 
