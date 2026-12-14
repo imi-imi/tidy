@@ -3279,14 +3279,15 @@ class App(tk.Tk):
             threading.Thread(target=self._check_for_update, daemon=True).start()
             self.after(1000, self._poll_update, 20)
 
-        # Tabs: all three pages are built once and stacked in the same spot.
-        # Switching just brings the finished page to the front, so nothing has to redraw piece by piece.
+        # Tabs: every page is built once. Switching just puts the finished page on screen, so nothing is rebuilt.
         tabbar = self.tabbar = ttk.Frame(self, padding=(16, 0, 16, 0))
         tabbar.pack(fill="x")
+        # Only the page you see is on screen; the others are taken off and catch up on the window size
+        # when you open them. On Windows every page on screen, even one covered by another, costs time
+        # on each step of dragging the window edge, so keeping all five there made resizing laggy.
         stack = self.stack = ttk.Frame(self)
         stack.pack(fill="both", expand=True, padx=16)
-        stack.rowconfigure(0, weight=1)
-        stack.columnconfigure(0, weight=1)
+        stack.bind("<Configure>", lambda _e: self.fit_page(self.shown_page()))
 
         self.files_tab = RenameFilesTab(stack, self)
         self.folders_tab = RenameFoldersTab(stack, self)
@@ -3299,7 +3300,6 @@ class App(tk.Tk):
                                    command=self.show_home)
         self.home_btn.pack(side="left", padx=(0, 4))
         for i, (page, label) in enumerate(zip(self.tabs, TAB_NAMES)):
-            page.grid(row=0, column=0, sticky="nsew")
             b = ttk.Button(tabbar, text=label, style="Tab.TButton", takefocus=False, width=0,
                            command=lambda i=i: self.show_tab(i))
             b.pack(side="left", padx=(0, 4))
@@ -3316,7 +3316,6 @@ class App(tk.Tk):
         ttk.Label(self.layout_box, text="Layout", style="Muted.TLabel").pack(side="right", padx=(0, 6))
         self.mark_layout()
         self.home = HomePage(stack, self)
-        self.home.grid(row=0, column=0, sticky="nsew")
         self.current = 0
         self.home_showing = False
         self.show_tab(0)
@@ -3531,9 +3530,24 @@ class App(tk.Tk):
                  for key, label in (("system", "System"), ("light", "Light"), ("grey", "Deep Slate"), ("dark", "Dark"))]
         PopupMenu(self.theme_btn, items, width=170)
 
+    def shown_page(self):
+        return self.home if getattr(self, "home_showing", True) else self.current_tab()
+
+    def fit_page(self, page):
+        """Make a page fill the space under the tabs."""
+        w, h = self.stack.winfo_width(), self.stack.winfo_height()
+        page.place(x=0, y=0, width=w, height=h) if w > 1 else page.place(x=0, y=0)
+
+    def show_page(self, page):
+        """Put one page on screen and take the others off."""
+        self.fit_page(page)
+        for p in (self.home, *self.tabs):
+            if p is not page:
+                p.place_forget()
+
     def show_home(self):
         self.home_showing = True
-        self.home.tkraise()
+        self.show_page(self.home)
         self.layout_box.pack_forget()
         self.home_btn.state(["selected"])
         for b in self.tab_btns:
@@ -3553,7 +3567,7 @@ class App(tk.Tk):
         self.tabs[i].arrange(self.layout_mode)  # catch up on a layout switch made on another page
         self.current = i
         self.tabs[i].refresh_if_changed()  # update the list before the page is shown, not after
-        self.tabs[i].tkraise()
+        self.show_page(self.tabs[i])
         for j, b in enumerate(self.tab_btns):
             b.state(["selected"] if j == i else ["!selected"])
         self.update_idletasks()  # draw the new page now, in one pass
