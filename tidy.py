@@ -1126,25 +1126,6 @@ def system_prefers_light():
     return False
 
 
-def backdrop(key):
-    """The color behind a rounded piece ("bg" = window, "card" = inside a card), or None if it varies."""
-    if key.endswith("_bg") or key in ("card", "pill") or key.startswith("tab_"):
-        return "bg"
-    if key.endswith("_cd") or key.startswith(("chk_", "rad_", "ghost_", "entry_", "sb_thumb")):
-        return "card"
-    return None  # popups, menu icons: drawn see-through
-
-
-def flatten(dst, src, color):
-    """Paint src onto a solid color into dst. Tk on Windows blends soft see-through edges pixel by
-    pixel every time a picture is drawn (reading the screen back first), so a rounded card or button
-    cost ~4x a flat one and dragging the window edge lagged. Flattened pieces draw as plain pictures
-    and look the same, because the color under them is known."""
-    w, h = src.width(), src.height()
-    dst.put(color, to=(0, 0, w, h))
-    dst.tk.call(dst, "copy", src, "-compositingrule", "overlay")
-
-
 def setup_theme(root):
     """One-time setup: fonts, rounded pieces, layouts. Colors are applied by set_theme()."""
     if IS_MAC:  # Mac Tk counts font points at 72 per inch (Windows: 96), so text would look a quarter smaller
@@ -1160,9 +1141,7 @@ def setup_theme(root):
     s.theme_use("clam")
     root.trees = []
     # images are created once and recolored in place when the mode changes
-    root.round_src = {k: tk.PhotoImage(master=root, data=v) for k, v in IMG["dark"].items() if backdrop(k)}
-    im = {k: (tk.PhotoImage(master=root, width=root.round_src[k].width(), height=root.round_src[k].height())
-              if backdrop(k) else tk.PhotoImage(master=root, data=v)) for k, v in IMG["dark"].items()}
+    im = {k: tk.PhotoImage(master=root, data=v) for k, v in IMG["dark"].items()}
     root.round_imgs = im
     root.logo_imgs = {k: tk.PhotoImage(master=root, data=v) for k, v in LOGO["dark"].items()}
 
@@ -1237,11 +1216,7 @@ def set_theme(root, mode):
     C.clear()
     C.update(PALETTES[mode])
     for k, img in root.round_imgs.items():
-        if k in root.round_src:
-            root.round_src[k].configure(data=IMG[mode][k])
-            flatten(img, root.round_src[k], C[backdrop(k)])
-        else:
-            img.configure(data=IMG[mode][k])
+        img.configure(data=IMG[mode][k])
     for k, img in root.logo_imgs.items():
         img.configure(data=LOGO.get(mode, LOGO["dark"])[k])  # grey uses the dark-mode logo
     F = root.F
@@ -3108,15 +3083,14 @@ class App(tk.Tk):
             threading.Thread(target=self._check_for_update, daemon=True).start()
             self.after(1000, self._poll_update, 20)
 
-        # Tabs: all three pages are built once and stacked in the same spot.
-        # Switching just brings the finished page to the front, so nothing has to redraw piece by piece.
+        # Tabs: every page is built once. Switching just puts the finished page on screen, so nothing is rebuilt.
         tabbar = self.tabbar = ttk.Frame(self, padding=(16, 0, 16, 0))
         tabbar.pack(fill="x")
-        # Only the page you see follows the window while you resize it; the hidden ones catch up
-        # when you open them. (Resizing all five pages at once is what made dragging the edge laggy.)
+        # Only the page you see is on screen; the others are taken off and catch up on the window size
+        # when you open them. On Windows every page on screen, even one covered by another, costs time
+        # on each step of dragging the window edge, so keeping all five there made resizing laggy.
         stack = self.stack = ttk.Frame(self)
         stack.pack(fill="both", expand=True, padx=16)
-        self.page_sizes = {}
         stack.bind("<Configure>", lambda _e: self.fit_page(self.shown_page()))
 
         self.files_tab = RenameFilesTab(stack, self)
@@ -3130,7 +3104,6 @@ class App(tk.Tk):
                                    command=self.show_home)
         self.home_btn.pack(side="left", padx=(0, 4))
         for i, (page, label) in enumerate(zip(self.tabs, TAB_NAMES)):
-            page.place(x=0, y=0)
             b = ttk.Button(tabbar, text=label, style="Tab.TButton", takefocus=False, width=0,
                            command=lambda i=i: self.show_tab(i))
             b.pack(side="left", padx=(0, 4))
@@ -3147,7 +3120,6 @@ class App(tk.Tk):
         ttk.Label(self.layout_box, text="Layout", style="Muted.TLabel").pack(side="right", padx=(0, 6))
         self.mark_layout()
         self.home = HomePage(stack, self)
-        self.home.place(x=0, y=0)
         self.current = 0
         self.home_showing = False
         self.show_tab(0)
@@ -3368,16 +3340,20 @@ class App(tk.Tk):
         return self.home if getattr(self, "home_showing", True) else self.current_tab()
 
     def fit_page(self, page):
-        """Make a page fill the space under the tabs (it only changes if the window size changed)."""
-        size = (self.stack.winfo_width(), self.stack.winfo_height())
-        if size[0] > 1 and self.page_sizes.get(page) != size:
-            self.page_sizes[page] = size
-            page.place_configure(width=size[0], height=size[1])
+        """Make a page fill the space under the tabs."""
+        w, h = self.stack.winfo_width(), self.stack.winfo_height()
+        page.place(x=0, y=0, width=w, height=h) if w > 1 else page.place(x=0, y=0)
+
+    def show_page(self, page):
+        """Put one page on screen and take the others off."""
+        self.fit_page(page)
+        for p in (self.home, *self.tabs):
+            if p is not page:
+                p.place_forget()
 
     def show_home(self):
         self.home_showing = True
-        self.fit_page(self.home)
-        self.home.tkraise()
+        self.show_page(self.home)
         self.layout_box.pack_forget()
         self.home_btn.state(["selected"])
         for b in self.tab_btns:
@@ -3397,8 +3373,7 @@ class App(tk.Tk):
         self.tabs[i].arrange(self.layout_mode)  # catch up on a layout switch made on another page
         self.current = i
         self.tabs[i].refresh_if_changed()  # update the list before the page is shown, not after
-        self.fit_page(self.tabs[i])  # catch up on a resize made while it was hidden
-        self.tabs[i].tkraise()
+        self.show_page(self.tabs[i])
         for j, b in enumerate(self.tab_btns):
             b.state(["selected"] if j == i else ["!selected"])
         self.update_idletasks()  # draw the new page now, in one pass
