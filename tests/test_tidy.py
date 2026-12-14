@@ -646,7 +646,7 @@ class DuplicateTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def make(self, rel, data, age=0):
-        path = os.path.join(self.dir, rel)
+        path = os.path.normpath(os.path.join(self.dir, rel))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
             f.write(data)
