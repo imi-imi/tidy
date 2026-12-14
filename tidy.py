@@ -1897,7 +1897,37 @@ def _all_iids(tree, parent=""):
     return out
 
 
-class TextDialog(tk.Toplevel):
+class Dialog(tk.Toplevel):
+    """A small window that holds tidy until it closes (Save preset, Choose your Workflow, About).
+    Mac fixes: the dialog is made the active window once it's on screen, so typing and Return/Esc reach it,
+    and the hold on the main window is always let go before the dialog closes (closing a Mac dialog
+    that still holds it can leave tidy ignoring every click)."""
+
+    def hold(self):
+        """Call last in __init__, once the dialog is laid out and placed."""
+        self.protocol("WM_DELETE_WINDOW", self.destroy)  # the red close button goes through destroy() below
+        try:
+            self.grab_set()
+        except tk.TclError:  # not on screen yet (a Mac can take a moment): try again shortly
+            self.after(50, lambda: self.winfo_exists() and self.hold())
+            return
+        if IS_MAC:
+            self.after(50, self.to_front)
+
+    def to_front(self):
+        if self.winfo_exists():
+            self.lift()
+            self.focus_force()
+
+    def destroy(self):
+        try:
+            self.grab_release()
+        except tk.TclError:
+            pass
+        super().destroy()
+
+
+class TextDialog(Dialog):
     """Small themed 'type a name' popup."""
 
     def __init__(self, parent, title, prompt, initial=""):
@@ -1925,7 +1955,7 @@ class TextDialog(tk.Toplevel):
         x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
         y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 3
         self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
-        self.grab_set()
+        self.hold()
         self.wait_window()
 
     def ok(self):
@@ -1947,7 +1977,7 @@ def tile_layout(items, cols=2):
     return out
 
 
-class WorkflowDialog(tk.Toplevel):
+class WorkflowDialog(Dialog):
     """'Choose your Workflow': shown the first time tidy opens. Built from WORKFLOWS, so new ones appear here."""
 
     def __init__(self, app):
@@ -1991,14 +2021,14 @@ class WorkflowDialog(tk.Toplevel):
         self.pick(self.choice)
         self.bind("<Return>", lambda _e: self.ok())
         self.bind("<Escape>", lambda _e: self.skip())
-        self.protocol("WM_DELETE_WINDOW", self.skip)
         self.update_idletasks()
         x = app.winfo_rootx() + (app.winfo_width() - self.winfo_width()) // 2
         y = app.winfo_rooty() + (app.winfo_height() - self.winfo_height()) // 3
         self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
         round_corners(self)
-        self.grab_set()
+        self.hold()
         self.focus_force()
+        self.protocol("WM_DELETE_WINDOW", self.skip)
 
     def pick(self, wid):
         self.choice = wid
@@ -2190,7 +2220,7 @@ class UpdateDialog(tk.Toplevel):
         self.close()
 
 
-class AboutDialog(tk.Toplevel):
+class AboutDialog(Dialog):
     """Small themed 'About tidy' window."""
 
     def __init__(self, parent):
@@ -2234,7 +2264,7 @@ class AboutDialog(tk.Toplevel):
         x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
         y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 3
         self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
-        self.grab_set()
+        self.hold()
 
 
 def files_in_folder(folder, recursive=False):
@@ -3255,7 +3285,7 @@ class App(tk.Tk):
         self.text_btn = ttk.Button(head, text="Aa ▾", takefocus=False, width=5, command=self.show_text_menu)
         self.text_btn.pack(side="right", padx=(0, 10))
         ttk.Button(head, text="About", style="Seg.TButton", takefocus=False, width=7,
-                   command=lambda: AboutDialog(self)).pack(side="right", padx=(0, 10))
+                   command=self.show_about).pack(side="right", padx=(0, 10))
         self.mark_view()
 
         bar = ttk.Frame(self, padding=(22, 8, 22, 12))
@@ -3342,7 +3372,7 @@ class App(tk.Tk):
         self._outside = None  # the Mac popup that a click elsewhere should close (see close_on_outside_click)
         self.bind_all("<ButtonPress>", self._click_anywhere, add="+")
         if IS_MAC:  # the "About tidy" item in the Mac menu bar opens tidy's own About window
-            self.createcommand("tkAboutDialog", lambda: AboutDialog(self))
+            self.createcommand("tkAboutDialog", self.show_about)
 
     # ---- borderless popups (menus, the update prompt) on a Mac
     # On Windows a popup grabs the mouse and closes itself when you click outside it. On a Mac that breaks:
@@ -3359,7 +3389,21 @@ class App(tk.Tk):
         win = (self._outside or (None,))[0]
         return bool(win and win.winfo_exists())
 
+    def show_about(self):
+        """Open About, or bring it to the front if it's already open (the Mac menu bar can ask twice)."""
+        about = getattr(self, "_about", None)
+        if about is not None and about.winfo_exists():
+            about.to_front()
+        else:
+            self._about = AboutDialog(self)
+
     def _click_anywhere(self, e):
+        held = self.grab_current()
+        if IS_MAC and isinstance(held, Dialog):  # a click on tidy while a dialog waits: show the dialog again
+            path, clicked = str(held), str(e.widget)
+            if not (clicked == path or clicked.startswith(path + ".")):
+                self.after_idle(held.to_front)
+            return
         if not self._outside:
             return
         win, close, bring_front = self._outside
