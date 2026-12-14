@@ -1401,13 +1401,13 @@ class TextSizeSlider:
         self.value = app.text_size
         self.hover = False
         self.pending = None
-        self.pad = pt(10) * 2         # room for the handle and the end labels
-        self.w = pt(10) * 30          # the slider's width
-        self.ty = 16                  # where the line runs
+        self.pad = pt(10) * 3 // 2    # room for the handle and the end labels
+        self.w = pt(10) * 24          # the slider's width
+        self.ty = 14                  # where the line runs
 
         head = tk.Frame(box, bg=C["card"])
         head.pack(fill="x", padx=10, pady=(0, 4))
-        self.label = tk.Label(head, bg=C["card"], fg=C["text"], font=(F, pt(15), "bold"))
+        self.label = tk.Label(head, bg=C["card"], fg=C["text"], font=(F, pt(13), "bold"))
         self.label.pack(side="left")
         self.note = tk.Label(head, bg=C["card"], fg=C["muted"], font=(F, pt(9)))
         self.note.pack(side="left", padx=(8, 0), pady=(4, 0))
@@ -1417,10 +1417,10 @@ class TextSizeSlider:
         row = tk.Frame(box, bg=C["card"])
         row.pack(fill="x", padx=6, pady=(0, 8))
         tk.Label(row, text="A", bg=C["card"], fg=C["muted"], font=(F, pt(8))).pack(side="left", anchor="n", pady=(4, 0))
-        self.cv = tk.Canvas(row, width=self.w, height=self.ty + 34 + pt(8) * 2, bg=C["card"],
+        self.cv = tk.Canvas(row, width=self.w, height=self.ty + 30 + pt(7) * 2, bg=C["card"],
                             highlightthickness=0, bd=0, cursor="hand2")
         self.cv.pack(side="left")
-        tk.Label(row, text="A", bg=C["card"], fg=C["muted"], font=(F, pt(14))).pack(side="left", anchor="n")
+        tk.Label(row, text="A", bg=C["card"], fg=C["muted"], font=(F, pt(12))).pack(side="left", anchor="n")
 
         self.cv.bind("<Button-1>", lambda e: self.choose(self.nearest(e.x)))
         self.cv.bind("<B1-Motion>", lambda e: self.choose(self.nearest(e.x)))
@@ -1473,14 +1473,14 @@ class TextSizeSlider:
         for i, p in enumerate(TEXT_STEPS):
             x, here = self.x(i), p == self.value
             tall = 4 if p == DEFAULT_TEXT_PERCENT else 0  # the recommended size gets a longer line
-            cv.create_line(x, ty + 13, x, ty + 20 + tall, width=2,
+            cv.create_line(x, ty + 11, x, ty + 17 + tall, width=2,
                            fill=C["accent"] if i <= i_now else C["muted"])
-            cv.create_text(x, ty + 29, text=f"{p}%", anchor="n", fill=C["text"] if here else C["muted"],
-                           font=(F, pt(8), "bold") if here else (F, pt(8)))
+            cv.create_text(x, ty + 25, text=f"{p}%", anchor="n", fill=C["text"] if here else C["muted"],
+                           font=(F, pt(7), "bold") if here else (F, pt(7)))
         cv.create_image(xv, ty, image=self.app.round_imgs["knob_h" if self.hover else "knob"])
         self.label.configure(text=f"{self.value}%")
         if self.value == DEFAULT_TEXT_PERCENT:
-            self.note.configure(text="Recommended for this screen")
+            self.note.configure(text="Recommended")
             self.reset.pack_forget()
         else:
             self.note.configure(text="")
@@ -3244,7 +3244,7 @@ class App(tk.Tk):
             self.geometry(f"{min(1120, sw)}x{min(940, sh)}")
 
     def show_text_menu(self):
-        PopupMenu(self.text_btn, [("TEXT SIZE", None, None)], width=pt(10) * 36,
+        PopupMenu(self.text_btn, [("TEXT SIZE", None, None)], width=pt(10) * 26,
                   build=lambda box: TextSizeSlider(box, self))
 
     def step_text_size(self, d):
