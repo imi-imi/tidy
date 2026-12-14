@@ -385,6 +385,87 @@ class TypePrefixAndDateTests(unittest.TestCase):
             shutil.rmtree(d)
 
 
+
+def exif_block(taken="2024:07:21 18:30:05", saved="2025:01:01 10:00:00", order="<"):
+    """A small Exif (TIFF) block like a camera writes: DateTime in the first tag folder,
+    DateTimeOriginal in the Exif folder it points to."""
+    import struct
+    head = (b"II" if order == "<" else b"MM") + struct.pack(order + "HI", 42, 8)
+    ifd0_at, exif_at = 8, 8 + 2 + 2 * 12 + 4
+    text_at = exif_at + 2 + 12 + 4
+    ifd0 = struct.pack(order + "H", 2)
+    ifd0 += struct.pack(order + "HHII", 0x0132, 2, 20, text_at)            # DateTime
+    ifd0 += struct.pack(order + "HHII", 0x8769, 4, 1, exif_at) + b"\0" * 4  # pointer to the Exif folder
+    exif = struct.pack(order + "H", 1) + struct.pack(order + "HHII", 0x9003, 2, 20, text_at + 20) + b"\0" * 4
+    return head + ifd0 + exif + saved.encode() + b"\0" + taken.encode() + b"\0"
+
+
+class DateTakenTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        tidy._taken_cache.clear()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def write(self, name, data, stamp=1773489600):  # file date 2026-03-14
+        p = os.path.join(self.dir, name)
+        with open(p, "wb") as f:
+            f.write(data)
+        os.utime(p, (stamp, stamp))
+        return p
+
+    def jpeg(self, name, block):
+        app1 = b"Exif\0\0" + block
+        import struct
+        return self.write(name, b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+                          + b"\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1 + b"\xff\xda\x00\x02")
+
+    def test_reads_date_taken_from_jpeg(self):
+        self.assertEqual(tidy.date_taken(self.jpeg("IMG_1.jpg", exif_block())), "2024-07-21")
+        self.assertEqual(tidy.date_taken(self.jpeg("IMG_2.jpg", exif_block(order=">"))), "2024-07-21")
+
+    def test_reads_tiff_based_raw_files(self):
+        self.assertEqual(tidy.date_taken(self.write("DSC_1.NEF", exif_block() + b"\0" * 64)), "2024-07-21")
+
+    def test_finds_exif_inside_other_files(self):
+        # HEIC/PNG/CR3 keep an Exif block somewhere near the start
+        heic = self.write("IMG_1.HEIC", b"\0\0\0\x18ftypheic" + b"\0" * 900 + b"Exif\0\0" + exif_block())
+        cr3 = self.write("IMG_2.CR3", b"\0\0\0\x18ftypcrx " + b"\0" * 300 + b"CMT2" + exif_block())
+        self.assertEqual(tidy.date_taken(heic), "2024-07-21")
+        self.assertEqual(tidy.date_taken(cr3), "2024-07-21")
+
+    def test_no_exif_or_broken_exif_gives_none(self):
+        self.assertIsNone(tidy.date_taken(self.write("plain.jpg", b"\xff\xd8\xff\xda")))
+        self.assertIsNone(tidy.date_taken(self.write("broken.jpg", b"\xff\xd8\xff\xe1\xff\xffExif\0\0MM\0*\xff\xff")))
+        self.assertIsNone(tidy.date_taken(self.write("empty.jpg", b"")))
+        self.assertIsNone(tidy.date_taken(os.path.join(self.dir, "gone.jpg")))
+
+    def test_date_from_choices(self):
+        p = self.jpeg("IMG_0042.jpg", exif_block())
+        r = rules(pre="{date}_", find="IMG_")
+        modified = tidy.time.strftime("%Y-%m-%d", tidy.time.localtime(1773489600))
+        today = tidy.time.strftime("%Y-%m-%d")
+        self.assertEqual(tidy.rename_file("IMG_0042.jpg", r, p), "2024-07-21_0042.jpg")  # Date taken is the default
+        self.assertEqual(tidy.rename_file("IMG_0042.jpg", r, p, "modified"), f"{modified}_0042.jpg")
+        self.assertEqual(tidy.rename_file("IMG_0042.jpg", r, p, "today"), f"{today}_0042.jpg")
+
+    def test_date_created_and_missing_count(self):
+        p = self.jpeg("IMG_0042.jpg", exif_block())
+        clip = self.write("clip.mov", b"no exif here")
+        r = rules(pre="{date}_")
+        created = tidy.file_created(p)
+        self.assertRegex(created, r"^\d{4}-\d\d-\d\d$")
+        self.assertEqual(tidy.rename_file("IMG_0042.jpg", r, p, "created"), f"{created}_IMG_0042.jpg")
+        self.assertEqual(tidy.missing_date_taken([p, clip], r, "taken"), 1)
+        self.assertEqual(tidy.missing_date_taken([p, clip], r, "modified"), 0)  # only counts with Date taken
+        self.assertEqual(tidy.missing_date_taken([p, clip], rules(pre="x_"), "taken"), 0)  # only when {date} is used
+
+    def test_date_taken_falls_back_to_date_modified(self):
+        p = self.write("clip.mov", b"no exif here")
+        modified = tidy.time.strftime("%Y-%m-%d", tidy.time.localtime(1773489600))
+        self.assertEqual(tidy.rename_file("clip.mov", rules(pre="{date}_"), p, "taken"), f"{modified}_clip.mov")
+
 class WorkflowTests(unittest.TestCase):
     def test_workflows_are_well_formed(self):
         ids = [w["id"] for w in tidy.WORKFLOWS]
