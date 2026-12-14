@@ -210,9 +210,7 @@ def pieces(P):
         out["rad_off" + sfx] = on(radio(False, P["field"], P["border"]), P[where])
         out["rad_hov" + sfx] = on(radio(False, P["hover"], P["border"]), P[where])
         out["rad_on" + sfx] = on(radio(True, P["accent"], None), P[where])
-    popup = rrect(POPUP_W, POPUP_H, 10, P["card"], P["border"], 1.0)
-    out["popup"] = keyed(popup, P["bg"])
-    out["popup_mac"] = popup  # a Mac shows real see-through corners, so it gets the round shape with no key color
+    out["popup"] = keyed(rrect(POPUP_W, POPUP_H, 10, P["card"], P["border"], 1.0), P["bg"])
     out["sb_thumb"] = scroll_thumb(P["border"], P["card"])
     out["sb_thumb_h"] = scroll_thumb(mix(P["border"], P["muted"], 0.45), P["card"])
     out["tick"] = tick(P["accent2"])
