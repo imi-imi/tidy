@@ -3623,7 +3623,13 @@ class App(tk.Tk):
         self.geometry(f"{w}x{h}+{x}+{y}")
         self._normal_size = (w, h, x, y)
         if isinstance(saved, dict) and saved.get("maximized"):
-            self.set_maximized()
+            if IS_MAC:  # a Mac ignores zooming a window that isn't on screen yet, so zoom it once it shows
+                def zoom_once(_e):
+                    self.unbind_class("TidyWindow", "<Map>")
+                    self.after_idle(self.set_maximized)
+                self.bind_class("TidyWindow", "<Map>", zoom_once)
+            else:
+                self.set_maximized()
         # note the size whenever the window itself changes (not while maximized). Its own tag, because
         # a binding on the window would also run for every widget inside it on each step of a resize.
         self.bindtags(("TidyWindow",) + self.bindtags())
