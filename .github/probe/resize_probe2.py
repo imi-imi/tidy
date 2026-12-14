@@ -50,8 +50,6 @@ def grid_of(root, make, label):
 root = tk.Tk(); print("screen", root.winfo_screenwidth(), root.winfo_screenheight()); root.geometry("1000x700+0+0"); root.update()
 sweep(root, "Empty window")
 root.destroy()
-grid_of(tk.Tk(), lambda f: ttk.Button(f, text="b"), "120 plain ttk buttons")
-grid_of(tk.Tk(), lambda f: tk.Frame(f, bg="#283244"), "120 plain tk frames")
 root = tk.Tk(); tidy.setup_theme(root); tidy.set_theme(root, "dark")
 grid_of(root, lambda f: ttk.Button(f, text="b"), "120 rounded tidy buttons")
 root = tk.Tk(); tidy.setup_theme(root); tidy.set_theme(root, "dark")
@@ -74,6 +72,38 @@ sweep(app, "tidy Rename Files, Columns")
 app.set_layout("stacked"); app.update()
 sweep(app, "tidy Rename Files, Stacked")
 app.set_layout("columns"); app.update()
+
+def switches(label):
+    sw = []
+    for i in (0, 1, 3, 2, 0, 1):
+        settle(app, 900 + i * 20, 650 + i * 5)
+        t = time.perf_counter(); app.show_tab(i); app.update(); sw.append((time.perf_counter() - t) * 1000)
+    settle(app, 960, 690)
+    t = time.perf_counter(); app.show_home(); app.update(); sw.append((time.perf_counter() - t) * 1000)
+    print(f"{label:34s} " + "  ".join(f"{x:.0f}" for x in sw) + " ms", flush=True)
+switches("Tab switches after a resize")
+if hasattr(app, "fit_page"):
+    # variant: hidden pages taken off screen entirely
+    pages = (app.home, *app.tabs)
+    def only(page):
+        for p in pages:
+            if p is not page:
+                p.place_forget()
+        page.place(x=0, y=0)
+    o_tab, o_home = app.show_tab, app.show_home
+    def show_tab(i):
+        only(app.tabs[i]); o_tab(i)
+    def show_home():
+        only(app.home); o_home()
+    app.show_tab, app.show_home = show_tab, show_home
+    app.show_home(); app.update()
+    sweep(app, "VARIANT unmapped: Home")
+    app.show_tab(0); app.update()
+    sweep(app, "VARIANT unmapped: Rename Files")
+    switches("VARIANT unmapped: tab switches")
+    app.show_tab, app.show_home = o_tab, o_home
+    for p in pages: p.place(x=0, y=0)
+    app.show_home(); app.update()
 app.show_home(); app.update()
 for p in app.tabs: p.place_forget()
 app.update()

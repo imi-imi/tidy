@@ -1126,6 +1126,25 @@ def system_prefers_light():
     return False
 
 
+def backdrop(key):
+    """The color behind a rounded piece ("bg" = window, "card" = inside a card), or None if it varies."""
+    if key.endswith("_bg") or key in ("card", "pill") or key.startswith("tab_"):
+        return "bg"
+    if key.endswith("_cd") or key.startswith(("chk_", "rad_", "ghost_", "entry_", "sb_thumb")):
+        return "card"
+    return None  # popups, menu icons: drawn see-through
+
+
+def flatten(dst, src, color):
+    """Paint src onto a solid color into dst. Tk on Windows blends soft see-through edges pixel by
+    pixel every time a picture is drawn (reading the screen back first), so a rounded card or button
+    cost ~4x a flat one and dragging the window edge lagged. Flattened pieces draw as plain pictures
+    and look the same, because the color under them is known."""
+    w, h = src.width(), src.height()
+    dst.put(color, to=(0, 0, w, h))
+    dst.tk.call(dst, "copy", src, "-compositingrule", "overlay")
+
+
 def setup_theme(root):
     """One-time setup: fonts, rounded pieces, layouts. Colors are applied by set_theme()."""
     if IS_MAC:  # Mac Tk counts font points at 72 per inch (Windows: 96), so text would look a quarter smaller
@@ -1141,7 +1160,9 @@ def setup_theme(root):
     s.theme_use("clam")
     root.trees = []
     # images are created once and recolored in place when the mode changes
-    im = {k: tk.PhotoImage(master=root, data=v) for k, v in IMG["dark"].items()}
+    root.round_src = {k: tk.PhotoImage(master=root, data=v) for k, v in IMG["dark"].items() if backdrop(k)}
+    im = {k: (tk.PhotoImage(master=root, width=root.round_src[k].width(), height=root.round_src[k].height())
+              if backdrop(k) else tk.PhotoImage(master=root, data=v)) for k, v in IMG["dark"].items()}
     root.round_imgs = im
     root.logo_imgs = {k: tk.PhotoImage(master=root, data=v) for k, v in LOGO["dark"].items()}
 
@@ -1216,7 +1237,11 @@ def set_theme(root, mode):
     C.clear()
     C.update(PALETTES[mode])
     for k, img in root.round_imgs.items():
-        img.configure(data=IMG[mode][k])
+        if k in root.round_src:
+            root.round_src[k].configure(data=IMG[mode][k])
+            flatten(img, root.round_src[k], C[backdrop(k)])
+        else:
+            img.configure(data=IMG[mode][k])
     for k, img in root.logo_imgs.items():
         img.configure(data=LOGO.get(mode, LOGO["dark"])[k])  # grey uses the dark-mode logo
     F = root.F
