@@ -32,16 +32,27 @@ RELEASES_API = "https://api.github.com/repos/imi-imi/tidy/releases/latest"
 IS_MAC = sys.platform == "darwin"
 
 # Text size: all text goes through pt() or fs(). BASE_TEXT makes every piece of text bigger at once.
-# Text you read (lists, boxes, labels, hints) goes through fs(), so the Aa setting also makes it bigger or
+# Text you read (lists, boxes, labels, hints) goes through fs(), so the Aa slider also makes it bigger or
 # smaller. Buttons, tabs, header and menus use pt(): they grow with BASE_TEXT but not with Aa.
-TEXT_SIZES = (("small", "Small", 0.9), ("default", "Default", 1.0), ("large", "Large", 1.15), ("larger", "Larger", 1.3))
-DEFAULT_TEXT_SIZE = "default"  # the normal size for the screen; Aa changes it
-TEXT = {"factor": 1.0}
+# The Aa slider counts in percent of the recommended size for the screen (100%), in even 10% steps.
+TEXT_STEPS = (80, 90, 100, 110, 120, 130, 140, 150)
+DEFAULT_TEXT_PERCENT = 100
+OLD_TEXT_SIZES = {"small": 90, "default": 100, "large": 120, "larger": 130}  # the Aa menu before the slider
+TEXT = {"factor": 1.0, "screen": 1.0}  # screen: Windows' recommended scale / the scale in use (see below)
 BASE_TEXT = 1.2  # every font size is multiplied by this (1.0 = the old, smaller text)
 
 
-def text_factor(key):
-    return dict((k, f) for k, _label, f in TEXT_SIZES).get(key, 1.0)
+def text_percent(value):
+    """The saved Text size as one of TEXT_STEPS (also reads the old Small/Default/Large/Larger names)."""
+    if isinstance(value, str):
+        value = OLD_TEXT_SIZES.get(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return DEFAULT_TEXT_PERCENT
+    return min(TEXT_STEPS, key=lambda p: abs(p - value))
+
+
+def set_text_percent(percent):
+    TEXT["factor"] = TEXT["screen"] * percent / 100
 
 
 def pt(points):
@@ -50,8 +61,72 @@ def pt(points):
 
 
 def fs(points):
-    """A font size, scaled by BASE_TEXT and the Text size setting."""
-    return max(7, round(points * BASE_TEXT * TEXT["factor"]))
+    """A font size for text you read, scaled by BASE_TEXT and the Text size slider.
+    Given in pixels (a negative size in Tk), so each 10% step grows every piece of text by the same
+    share; whole points are a third coarser and made some steps look like no change at all."""
+    return -max(9, round(points * BASE_TEXT * TEXT["factor"] * 96 / 72))
+
+
+def windows_scale_ratio():
+    """Windows' recommended display scale divided by the scale in use, for the primary screen (1.0 if
+    they're the same, which is the usual case, or if it can't be read).
+    tidy lets Windows enlarge its whole window to the scale in use, so its text already follows that.
+    If someone runs another scale than Windows recommends for the screen (say 100% on a laptop where it
+    recommends 150%), the default text follows Windows' recommendation instead."""
+    if os.name != "nt":
+        return 1.0
+    out = {}
+
+    def read():  # in its own thread, so making it DPI-aware leaves tidy's windows alone
+        import ctypes
+        import struct
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        user32.MonitorFromPoint.restype = ctypes.c_void_p
+        user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        user32.SetThreadDpiAwarenessContext(-4)  # per-monitor aware: Windows tells the real DPI
+        mon = user32.MonitorFromPoint(wintypes.POINT(0, 0), 1)  # 1 = the primary screen
+        dx, dy = wintypes.UINT(), wintypes.UINT()
+        if ctypes.windll.shcore.GetDpiForMonitor(ctypes.c_void_p(mon), 0, ctypes.byref(dx), ctypes.byref(dy)):
+            return
+        # Windows' scale list; "Recommended" is stored as a number of steps away from the one in use
+        scales = (100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500)
+        cur = min(range(len(scales)), key=lambda i: abs(scales[i] - dx.value * 100 / 96))
+        n_paths, n_modes = wintypes.UINT(), wintypes.UINT()
+        if user32.GetDisplayConfigBufferSizes(2, ctypes.byref(n_paths), ctypes.byref(n_modes)):  # 2 = active only
+            return
+        paths = ctypes.create_string_buffer(72 * n_paths.value)  # DISPLAYCONFIG_PATH_INFO
+        modes = ctypes.create_string_buffer(64 * n_modes.value)  # DISPLAYCONFIG_MODE_INFO
+        if user32.QueryDisplayConfig(2, ctypes.byref(n_paths), paths, ctypes.byref(n_modes), modes, None):
+            return
+        for i in range(n_paths.value):
+            low, high, source_id, mode_i = struct.unpack_from("<IiII", paths, 72 * i)
+            if mode_i < n_modes.value:  # the primary screen's picture starts at the top-left corner (0, 0)
+                kind, = struct.unpack_from("<I", modes, 64 * mode_i)
+                x, y = struct.unpack_from("<ii", modes, 64 * mode_i + 28)
+                if kind != 1 or (x, y) != (0, 0):  # 1 = a source mode
+                    continue
+            # DISPLAYCONFIG_SOURCE_DPI_SCALE_GET (type -3): min, current and max scale, as steps from Recommended
+            req = ctypes.create_string_buffer(struct.pack("<iIIiIiii", -3, 32, low, high, source_id, 0, 0, 0), 32)
+            if user32.DisplayConfigGetDeviceInfo(req):
+                return
+            _mn, rel, _mx = struct.unpack_from("<iii", req, 20)
+            rec = max(0, min(len(scales) - 1, cur - rel))
+            out["ratio"] = scales[rec] / scales[cur]
+            return
+
+    def safe():
+        try:
+            read()
+        except Exception:
+            pass
+
+    t = threading.Thread(target=safe, daemon=True)
+    t.start()
+    t.join(2)
+    return min(2.5, max(0.5, out.get("ratio", 1.0)))
 
 
 def version_tuple(v):
@@ -983,6 +1058,8 @@ IMG = {
         "tick": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABn0lEQVR42r2Tv0scQRTHv29mfxjvVMKKRTRFihBIG8Qu5iqDRbA5q2P3RMhBQMh/sLeNf0AkoBaH2TXNXRMkapFCrLSwSWMTsBEUxCtU1rvdm9uX4thw0Ug4QvxWM/Pe5837Dm+Aexcz/TPsuix6ZlNoZvHC6h3eYQ0A7CCaLW2oYydovQIAl1mIv/nLV1l6OVLFSjium3JJM+QYCX4GAIc10K0WuauIy52zgt94Ml9VZ++2mW0/+tgd++3GmaUL68vCUD0NAsCRj4fSUJtZS5u4OmtVPhWM+TyzrBESgFikyfZ6KzfyOPPdDuKSR5SgDHhEiZCtz1lLmwjP1b45qC+4zKKGDgwAIvVBxE+lJkfNjL7sBM33p49O+pz1aDlj6VNhXf2IOJxefUPXKHeS0w4p9eMRJQU/Kvb1ax+EJgaal/GhmTWeJ6pdjxvJ68AxDvJVlrVZanfb/vUGkzus7eZIFYN4XJhi68GAHG5etVXciF8GTv/en+BbervCOgA4a+GL0tf2N9tvzHXPQU8Td9f+pujOIuXO2iNK/uvn/AlppbXuXIN37AAAAABJRU5ErkJggg==",
         "menu_chk_on": "iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAClklEQVR42q2UO4idVRSFv33+c85//zvXO4mv+BhEsLMRElQIiKKghRAtFSwsxGBlJcEUyVWEEEjQ1sbKyoAPJL4asRnwkcYiWAXR0aAxJPO69/6Pc5bFODdzR4lNNmzYxT7rrLX2OdsAkAwzARx4V/2wQc83qJuuGjvC9xbVRawdMD132MY7z9p2cfD4pbtcOTwm8aRlLeScDdMcEDI55yRnm2Z8leu1N5ffuO13JDMke3TEvi7U34eqXOqmCRDXD8P3CtpJveLb8sFvRvzhMFNb1KPQL5eajc1aXS11zX9namS5EalWs7FZh3651Bb1CDPZwZO6iXpy3hXhbnUNmNn1uGxMRS8awSR8JKf2N8rqftdeWYugCrD/0UOX4ZUnAncuGnUCAwNV7ZW16IpSAvKcA7sgvYPVMTz3sOfw44HXDwWkWV8uSsnN3NsB0iVwtmW5L+DSuji0v+DVpwJZcOa7hK4NxADc3HQF0xZuXjDGDZQe1ifw0H0Frz0dMIPTn7V8+WOiH428Y7gzIGdQJ3jxEc97L5c8cI/jl8vijkXj1PORPX3j43Md7y937OlDzrvkz78OuPdWx76h8fYLkXe+aHlmv+eWgfH1+cToo5ZhtcV8d/iZKkH0cPzDhotXPS89Fjj2bATgp4uZtz5pqcLWZbvICMCl2gxw+kdeFeH05y0nPm0AWJ2Iox80XB2L6JnzZduVVJv5sHfYUE8m26wAbh8aZ77t+PkvsToWv14Wgx6k/C8QgU3C3mHjlo/YOrizvvIm1CApZWnQQz9cSLrwZ1YVpS5J6FoKNb7yBu7s8hFbd0gWUjlqx/VKHCyU5kuzIppctEE/WtXbqp2PZrMsLQ4WynZcr4RUjma//8askRu02P4GEuZ6oCIMBcAAAAAASUVORK5CYII=",
         "menu_chk_off": "iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAB7klEQVR42s2UvWsUURTFz30zb3Z2dhY2O1kFM4FgISKk9H8QrK3ETggqWghBBcm8BUEloGCiEhAsxEYLqwX/B3sRC0nhB252zMCyszPzZt61iCurbpFiC39w4RXnnOLdDwIAZiYiYgCIdna8FeeEkyS7AFr4kwSt1gp2i49Fd20tnfbS5HF/69kxW3i3iXDGVFWLmcFENB3zSwxhWQkz3pYmvXPj6sWvzEzEzLT5+PVRgeLdQtAJkx8xqkqPQAIzYQPLko1WO8B+vPfZwDm9fuXcd0FETCbfaAedMIkHPaPLVd+2l6Xvh8apLU2X9P3Qt+1lo8vVJB702kEnJJNvEBHT9vYrPzX5B7fuLo6Gxalb189/wiG4++Dl8UbTeZ+Ns4Enaift4dCTlp81x2mqm2G9H0WRABSUAs8KUAoEKDRD2R99SzUJag6HnrRdV3MJqiDI0iNpd7tdw6x+d/GfL2IGUZcfPn9jk8iJgMp1NQsAYIAAIC8045BMtBOvwJz4T4MIBx2qOZIOa5xoJ16RZZIYbLExLBu6jKJIKHWwDbNKKVAURUI2dMnGMIOtLJM0t4EkANh89OJJ0DlyaT8e9ExZ3Ww41pe87vHf41BzJNXGKY2KaknY1r2FYPFsvNd/un7twuW5Le38zsi8DttPFEpL5lKXvOcAAAAASUVORK5CYII=",
+        "knob": "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAADjklEQVR42q1VT4sdRRys6u6ZeTOzs+/tuktiEt1cNBCIISB404Mnv4ygH8Rr0I+Qq0dv5i6ICyIqQjSbbDa7edl987+7y8O8rCYbAoJFH4bp6aLm96tfNa/t3cDLICG9eDYkDQApKuriB+dwuAAJ1rqNap5meZJmnF4C49APfbs6ex6Cv3jqNUSLrd2NzYWzyejH4L0UAZAmzfKy3Kzm26vT5fLZ0ZuIrHW7l6/NZkXb1K1vSQEkCUAK3g+d6JxdbO/OivLo8V//lmY3FzvnLG9fvW6sq1crScaQJI0FzVQqgiRijH3fZ9msqub16nTSC8AAIAlw99IVkG1Tm/UpAwBjo36p/pnGFRTWxTdsmxrk7qUr55LtfGtHwnzxVrW5XdcrYwwA0MK3IM3u7WTvM3v5I2YLtU8wnsFmgEiO41CWm1LsuoaEm3pUzbfapjbkxKJxZRfvp3e+sNs3YS0ARMT64bD/TXjwHdIKioZsm7qab019tJuLnaqaF9Wia7vpj+Rbu3hv9vFXptqTbxEGhAFxYLpI3v1UzWE42afNAYUQZ3kRxqHvOwMgmxVhHLk2TKRx6Z0vmS40nIEGtOsVevk+uf25ra4rdFNtwzhmswKAMTRJmnnvSazlbN8y2zc11jAvu4wGYTDZhr36CXwHGhLe+yTNDI2BIYkXXSSiNzu3aA2gi14FDaLMzge0CSCAUiQBM/X4FZgEbwJfVbr2UZQErhkFY+Lyt/P5vDiIIOLyd0UPEBBpJCDKRMVx6J1zEiDR5vHoB9WPYDMovMoCKsb48HsYB0iCc24c+qhoAPRdY5NEmhS5OCyH/a9pE5gE0UMRilCAxLwcf70Xjn+kK6AowSZJ3zXrWfPelxsVpPWg2yye/Kzm0F76kLOKJqVN6VLQjr/cG3+6CzcDBMhaS+Lk+IkU7XxrJ8ZIsppv9X1HEhDdLBzvh4P7ap8qejWPwsP7w/7d8Me3cDOAAKJUblTPnz1t25oEr+3dICnh8pV3XJK1TfPPuIVOoSMTEIqedEgKKAKIMeZF4cf+8cGfJCRNMSpAR4cHkPKijFGSoACbMl0gKeAKpvOJRVKMyosS0tHhASBJL+WRFOvVaV6UZbkRgg8hAhESp03FqbrO2XKjGobu8NGD1wfbxLU6WwLIizKfFTR2CjOS1rokzfK8oOHp8uTpk4PzSFvb9OItMqXl/xD+JELwz5fH/+k6+huLewy4llHsLAAAAABJRU5ErkJggg==",
+        "knob_h": "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAADaklEQVR42q2Vy25cRRCG/7+rz23O3Dz2xHZwCGJjhSUSWEJ+AHbskZB4Cp6BDeIByDsAG3awzhIJe5FFwOFqZHwbz5lz6UuxmMTY2I6ExL9qtbr+rq7u+ppbD7dxXSRUX44NSQNANWrUmwsuZXFDqhCx/cEozYokzbicBFzXdm09vzgPwd+MusVovDLtD8dWEudd8F5VAZBMs6Ish4PRZD47Ozs9epWRiJ1ubOV5r15UtW9oCFWoXx7Sh9A0jRUznkzzXnl0+OvV1GQ4Xrt02XztDSO2ms8VxsDDz2msyca0OTTAXRgg0rZNk2XZYDCu5jPV+E9GJFUxXb8PmnpRGbHq5izWku2PZGOHxZSktufh+Af349d6+tQkZb2oi14xXb9/+PsvJFRVRitrqhiNVwfDSVXNjCTwtd3Yyd771G7tMlulSSEZs4msvmUfvo/QxpN9GutcV5ZD1dg0CxIyHK2J2NV7m23TAAI/l42dbPczSga3QAyAAhExILQA7Ou7CCEcPjG2CN4VZVnNZzFGA6AsB2JT7yPUMZ+mb3+C2CG0oAUNQIAgQQGgdZU8+tiu78BVIajYtCwHAAyALO8F52iovrZvfmD66/DtMuyGCChp7PaHoAFicC7LewCMoUnSzHsPjbSFbLyLEEGDu0SjvjUrj0z/AaLzISRpZmgMDJdlhwamYxb3NHqQuNsJGpj0WW4ielUlAXNz51dZXLe7vtIgqipIgga+0vb8jupcOx1Crc3psqdVgagmanRda60FJHazeLxHEbx8r7cpUtI4/znODmBSK+K6Nmo0ANpmIUmiUErqn32lvgEMoHf4BIj4Z1/CV6CVJGmbxYvrr6qL4DsrBpLHs6fd3hcselCFhut8iYiOvaF//p0/+AbJQATBu6q6ACCjlbUYI8nBaKVta0oeT/YQgqy/Q8kQAzQCChI2Y1r4g2+77z+HhgiU/cH56V91Xb1oEZJNU+dFkWWF6xzFhsMn8WSf+cTkEyQlJUH0cfaT23/s9h9DQ1QpekXX1sdHfy7rzUvULjECsl7UFKGrQMP+A1NuANT2NM6eq6+Q9DWi6OVQ/eO3g0sk8Sqzr4ItBAUUsUNcgk0gCSAiLHpl0yz+BTbehP811IZwiVoRSWzig7sVtbcYLVP7H+BPIgR/fnb8n76jvwFNqeEfGlDMDQAAAABJRU5ErkJggg==",
         "ico_system": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABpElEQVR42q1TPWsUURQ9983sZnfzhSKsIWVArUT9AcFaEHsR/DmCdv6MLS0EC3mDhdWWKbQIGjCwm1nn6828ffN5bJIQNbFwc8rLOZdz7z0X+AMkFUnvkrpHUuFfmEwm58JFUeyaZf04s9W+MWZ8Gec3aK19ADg+iR/ZsnkXZzYrG5Ikja1pXfPhxzx+cObmL9sAMAvTF8uqyeqOTPOSYWySMCqeLiLzJrfVYlnWzSxMnl/UnM0scZw/zG1ZZEXFMDJlYly3iPOf0+m0BwCHh9F2XriP1pVuFpn7JIWkUkEQKBFhQ74aDPsj51wDoAdAIJCdnTvbmvT39m6m37+lz5qWqRBvRYRBEKjThXE3zmwWpbYLI9OFkekS47hI8ujoKLlx6rQPACeReZ3lrpvP89sAoACAlbs7Gg0327aliMgVR+pIigjeb66vierz3nmDVaAAQPqDr9Yujed5QpJXcUWEJJ6YomRXyRcAUFpr/9a6HDdN+3lraygk24sq31eeJn0RqQ4O5huDtd7LZVl/Go83Zlprf+Uzrh6ka4nytTzT/77zL8chsOv3xAJlAAAAAElFTkSuQmCC",
         "ico_light": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAB90lEQVR42pVTu07cQBQ94/XCIoUCia+AL2BTEApaqLZLBwQpHfyAm+QLKPIJSJTpE3fbREip3axEg7Jjz3hn/Iq965Ni7Y13QyLlNPO4cx/nzrlAA5IOyR5J0Zy3oln+MYztaWtv1tWbF0GyBwBScpckp9rcNfduG6QLp71Us/RsGpkrIcQCAPIcc2Xyrw6c701GCiFqpbLjOOZeE1T8zhin1yQZxem7ho6zSS/S9rYmKbU96Va74jfVyaWU5hwARqOHXpaVw6wsjzzPcwBAKnMfanvT9QFJQdLxfd9tMz5H9jAtqnFaLJgWc+ZFNQ5Dc9Dafd93X+wJyf7EnwykMo8kKZWtpLLVcm8egyDYJumuOcnYvCf5LVTJJwD4EZnXabGgVLYKdcJQJ5TKVmmxYBRlQwAIdXJB8kMY21MX/4P+XABAXeMtgDck/qDgBkGw/TcKk8lkQLJPcofkK5JbqyZ2GxKG5iAvqnFazLlsZDV+juzhv9TnLLnZG6nMPQB4nudkZXmUZeVwNHpo1GnOpzq53NTA0qjtSU0y0va20fumkJxGZJRxer3ybQcjjrmnVHbcHZhQJxfRLPvy9MSdNtg0Mldqlp6tiWmTTvvXU23uSFJK7q6V3YHbcRQAHCHEguRy0oT4rExh9vcHP5tndROEQogaAH4Bjzvi634YO7wAAAAASUVORK5CYII=",
         "ico_grey": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAB2ElEQVR42q1TzWrUYBQ990uc//RHHSODgsxCCkLpA5TiPEK33XXlC4g7V+7EPoB9hNl03UX5pO8gUywMgjNDYsbM9PsySb4kk+uqUrUUsT3LyznceznnAH+AmQUzW9fMLWYWuAn9fv+XUGvtqjjbUXG2o7V2r+P8tQEARv5sKzbFsU5yvoROco5NcTzyZ1tXub+dDQBeMN9LTF5EcTadhtGBH6ptP1Tb0zA6iOJsmpi88IL53lXN5c/khXozTkwaLdKT8ZgbAKCUaiul2gAwHnMjWqQncWJSL9SbzEzMLEhKafd6vcL/oT81qvaL0beou75ea9g1ekWgZwDA4K9Fyh9nszR+8rQ1jE3x2X3gvJRS2gQAvh89rjftSZrlHx7dd95M59FbMJ4zMAcAAtZA+PJwrfXue6jf1yr3XieLouO6LU8AgKjwhtOsksXl0WSi2lxyF8AFARYBFoALLrk7mai2xeWR06ySqPAGANzs6z9AAECZ0ZleGF6S2O10VgISNASwysCSgSWAVRI07HRWgiWJXb0wXGZ0BgBCSmm7bstLTH5ar9j7g0HgFCkfgnAuiJqCqAnCeZHy4WAQOPWKvZ+Y/NR1W56U0r61jbcP0p1E+U7K9L91/glvgKgjMm4FCgAAAABJRU5ErkJggg==",
@@ -1028,6 +1105,8 @@ IMG = {
         "tick": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABgElEQVR42r2SvS9DURjGn3N6bm5vREg6GEjEIBJGuegt0VqIvWYmg/gLpHl7ImkMiI9IkBgt+ieYLGJgsFiMxECEG23d9up9DXURgjTCM52P/J73ec97gH8Xs/gNXYOJZf3sC2TPuLG62WFiBQAD9DCRXPQvEvOPSQAgYil/6i+9x5EDLZ7imXvbMM11aag2VIMuADjrgfgU8b0Jce2sb+6uYyhXuU6tMDvZwkZY/VNUe+Yy9npJLIlY2jk3lpj3jkbWmZ1saSdMFT6oDJ0c/Ziy2ltOE9nitNYiAACtRWBUjF2z2ez37spHZbZmiVjm0wgAwQCgwj6kCDojSrXCUpsJerA8XG2burBsNlmjZdc7l6Xy+MlCtHRCLCFqMIAaTMRSaxE4VJhU0eiaUJFGv1Q8U9GGbg7826rnjx3qhuP0HkfyE6L67ajiumgP5io3I6vMgznfdzJu/K3vH9S7xQYA9Gfue5NL1f141p16b17Xj/ty/0HiKxN6WYYT+TM9A5kRqQdc1kADAAAAAElFTkSuQmCC",
         "menu_chk_on": "iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAACl0lEQVR42q2UP4hcVRTGf+e8mffmz87sbMxGkyykUQJaqqXptNFCtFAblUUstDAsiAQkjKawsbVwxVUjklaLEBACVlqonQRWUBJMNFnFTHZeZvLezL2fxewOM0ncKh9cuMU53znnO38MAGRgAnj0dTWGgVqS3lAot40ZJGlboVy0esKtn9dtMOtru5+jq5cOqdI5KekpFJoomqQ5IjMT5sKSm2b2rY17729uHPkTZAayI69s3Z+l6Y+edVZiuQ0Se8IMT9vEone5KMvHL31x4JqDqZokXc86K2GwVWhcSLH83+eUIhQKg63Cs85KNUm6YLKjq3+3IrpgSXZYsZiE2wP9oainRrUiYRkKxRXHHnYbFamM+kSrvTEK8PbzTQ7vd4pSmMkEdRsVqXsaZRBvk2AO1QSu55HVJ+usPdfgg1dbRE1to6dRDiBhsySjMbiBdkiu9iIvHKvx7ktNouD0+SHSxHbX12cjSzAsxf5F52YhalW4MRBPPJJy6uUFzKD7Zc7XPxQ0a0acqcNnMylG4s1nGnxzssNjD1X5/Wrg0H3OJ2+1WVpwznx3i4/PDdjXsmlpu6jMzwc8eDDh4D7n87VFTp3JefFYjeVF59xPBWvrfZYW/K5jVtnJRgBZxTi+3uePfyLHn23w4WstAH65OOadT3MaNQMDxbnGCMBj6SZwaSJwMzPe+yrnxGc5AL1cvPHRNv/mkbTCnC4A2uGoqJqVJg3BJhkLHlhyTp8f8ttfY67n4uK1QKtuhHjHrsjEUNWs9M2N5b7ws561DamUpBClVh19f6HUr1dGamRoHKRJXyUkIZWetU342c2N5X4FZKOw1fWi93TSODBdWgGthakrntyxtFksepdHIXSn23+Pzsi9OWz/AbC+iQzwakdvAAAAAElFTkSuQmCC",
         "menu_chk_off": "iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAACJUlEQVR42s2UT2vUUBTFz81L3iQzzUwcpaKdblyJ0KXfQRj8DKKLguPCLhQUStOUgkIFK+gIs9BPUfA7uBdXrvyDRdvMpJ2kL3+OiyqmA0IXXXjgwFucexfvd+8VAAApECEALC+HTe9SoOM4RoAAdcWIEQQB0m+xGY2iab1W/jzu3AsvO9pbFcGNimVAEgKReiOCFBFYomIS73KTbr55FX0FKQJQBg+2LpZl/t5vd3sHSYyyLA8FAoA4KQFBKKVac36AZLL3WSnn+vDZw+8WICwKs+a3u71ksr+DolqyPbXoodmDay/U7aHZsz21iKJaSib7O3672ysKswYIZTB4OZc7449a6wvTvLj2dvvxJ5xCt1eeXGk69gdjzA8n71y1yMQRgW9MlnsdfzcMQwsILZACzJgUILTCMLS8jr9rTJaLwCcTx9baZYppKRB1GOf28EVUAX8pznwRACKKhLfuP7cbxzBKrV1a9UjDPSJOqVpWAMDCGen/bUQAOMoactrCWpYAYBmTCQBFkK3AKY7xr8u/8a9LGIZWK3AKggSgjMnEEvFzEonWrpOOk/koiiogqo7xz1iEQFRFUVSl42Rea9chkYj4uQDA8srmsN05fzeZ7O9IyUfStL7o1GU6Mw5e1hDjZcJptUAlT/32uf5k/PP1aHt1YAMU297aSCZ7N/12t3+QxP0iLQ9LTIHs5FilKMGUULZq+b+X1rb1BkA5yzNyNoftFx27Pe+wP1zgAAAAAElFTkSuQmCC",
+        "knob": "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAC1UlEQVR42rVVy24cRRQ9t7p62u3WTAY5xEtb7IBELCBCwA+AyAYJhJRPALZIRAh2fAJiGfER+QajCISUDUZxZCn2REB65Hgm7Z6pxz0saqad2GOEeNxVV+neU6fq3nNaSOKZIAFQRLqlkgCMdHsgCZwuU8gZoBQh6rRxzczP5wFCAKAUha3W8n7Vs5k5XyLnGLF+0jatv/LipTIHgHRwSmo9/nh8XJX55WF5lhJJkqok6ZzfHx01jlF5UURl47g/OnLOd4Uk0WX4EPYOxi4ulkqqMkT6QB8YIlXZ4bvIvYOxD6Er7xjpg4d1QtHlyecjPJPgIh88rHVJSVRVRH4fTweX+qUFCREoYQQAfrrvf/jV+4CrW/adV/KyEFUYs0hrAybH082NPkkrIqlHmxsATlF+OQhf3H76856feYKwVravZF/drN57o0hYAEqLUeM2hmozIyTro6bqV6UFASqMwe5h+OibJ/WEw2rRHBKt48zhu88GH7x9itUGNNPm8guVAXDS+tIumywIEbduP60n3OhLVISIEBEVZU+qNfny++lhrWKgykTqpPUAjCrnLigBLC51bz/8eN8PK3HhuUGJirUc9bHeuTsXoCuZu6BKo6TI4mnTbO7sOud5ZtxSKGGt7Oy6JBoARtKzcsWw+4BVsllKQeDDin1jRMgFz8Ti2ra1VlZiiSAEXt2yS+lCCRJGxBgjRc+mqxkBibdezrc3s3aOLDuLooqelRtvFp0IjaDoWWPEAFgv8zaxFSixXsjXN6uZV+eRZ8gMjIHNIILfjvSTG+vXtq0qjJHU/vUyB2AADAfl6NE4nZEZqOLd14tvPx0UOR4f6+SE0xOOJ2xm/PzD6tbHlRIiC1cYPRoPByWACySiMAaHdbxzd76z633Aq1v2/evFay/ZlEBA8JxELhZtXOUhkXqBaP/KRmKkDxpj+mCI+nds5N8a239mtf+j+f/D39GfbvIidPvw1d4AAAAASUVORK5CYII=",
+        "knob_h": "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAADLklEQVR42rVVz4scZRB9Vf11T/d0ZmfczRqz8QcxrP4BguJBEAwunjwpRPAHBu+Cx6gnQfAqCuJJvOpB9KjiQXJT8SC5rFmSdeK6yczO7qS7d7r7q+eh14nO7qwgWKf+ilevXvHV91pI4m9BAqCITI9GAlCZ5kASuHNsQmaImqi9jbMy268mkxpCAKC0Wi6Nw04auUAPl8ghRbw1KrKiunu5m4QA0DRuQEWF7Zu7aRKe7CWzkkiSNCPJsqw2+jtZSW+cF96Yldzo75RlNS0kiSmiquv1zUHpSbL2dypHt/3ObT/NNB+l5/rmoKrrKexgNJIbvw3vO7MUKsygiuHYPvlm/7ufy/7Ak1js6COr7uLT7dUzAQkRVIbN/uDsvYvNjGJmIvLHYLzQ7SQOZlSV73+p3vh4fHWrjiOJnACoPfcrdGK5dCF95XxiRKAoauztjk8tdUiqiDR3lDh4g6pcvlI9/+5oe+SXu5q2xAVwAZJIljoSBHj9o/EHX+WBwhsSh3FW1t5EREje2snSTpo4kNjNuPbmcHvEOIK3Q3csEEFW8PO3eo8+FAIoamTj7ORdqQLIiypxB7hPvy2ubvl26wiWZj9V4A3vf5EbASBxyIsKgJpxUtZNtvb4+qcyjsQfsaR/7aohjeWH9Wpr6AEYMSlrM6qRIlABgHzC/sCHgXA+EYhAsZfz2rZNhzVSZ5TbMRT/YMNMM1WRaX0cyVJHvUGOZTGiHclyT5reJFREVaUVuWa0VojHHg73S1Ody6KK/ZKrK8HZUwEAFbQipyoKoJ2ERX2Ae3UtOZGI95A5qpwin/C1Z9ouEAOKGu0kBKAAegtJ/8YAgDc8eE/w9gsntkYmghm3UEHksHnTLjwZP/t4yxsU6N8Y9BYSAI6kC7STRkWNxMEML59P9nK+91nmPdJYAgUEZihK5hO++FT8zksdAVRR1Gjsac6jJVRw+Ur14Zf5j79W45wEkkjOnQ4uriXPPRE3Amcf7dTYau+v/b57/8piqPAeQQAA/YG/vm0klrtybsWpwAAFKuJ6f/jA6a5rcMcYmz/S1fxcY/sXq+XUagmR46z2fzT///g7+hO29IMLdW8elQAAAABJRU5ErkJggg==",
         "ico_system": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAB8UlEQVR42qWTzUtUYRTGf+e8d7RiZBK6MOmgIPTBBVMSWhSou8C9rfqgf8BttJr8J9q7aSMEbSLaxES0kzJjSihsQJ1qFjYkQXPvPafFjJQfm/DZve97zsPznuc5cBgK8+Hw9Xzovu2HHDgHIAeoVCaGPUTnRMw6kq5/33j/7WDNAYKZCGrZ2ZHxy6qFB47NioYBFcUsB/y5m93bbqy+7apZzvfYgKrCUl4embgZQrQsKuNAv1nedvyGm22JyJyILhRLZz7ttl+8633Hpdu86EOjlyZFwyvglJt3UCm4+87Ql1BeYSUdHJsqnXR7LOg1sCtbG2/WoCoCREBWHp18FkJ03fM0QyQgIu6+w+9wvtks/oBaFsdJsa944rNb/mG7sToLRApklcrEsApX3XNHZJ8DhUInh1qWJElfq1XfNbMl0TAdjyZlIFMAV78gqgO4+xHOAFCPYwPE8KeiQZTCRY7y9X+hAGKy7mY/ERHAjypMWi0FXJE5t9yN9OMeQbS5ubplzmuRILjn/zamaV+Amaher3fiOCmq6h23/GWrUf/aG2LVAFHsPp7/EtUIJ+0p8aEmbahlg2NTpUKx/wlISVQXurOqmvwN0qJ1gxQeisiAu2FmbVG95WbTqnoX5LRZervZWHvUU2/HjvKxl4njrvMf/UbvCHuUTBgAAAAASUVORK5CYII=",
         "ico_light": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAACPElEQVR42pVTPU8UURQ972MhbNRkEWHf7O7sW3cTkjVk3rBhI1AMFLZQ2dkYvqId/AFioX/AUnt6C6002USxMWYtpLIQDAqRRE3QBHgfFjPLDisW3GSKue/ce8+57zygGxS4zQAQAKjX632eDB+KiroFAFhfpzGsiwEAlmrggC2X5JwdHMz2k+xzY82vw597LwAwbG8D2LI4OxUUADwZzgkZLAEwADDwO6e1Pn5FCNoACIaHHQCblyry/bFcUk86lJCX4Uqp1nRCji/HTTuUu/K8SrhWrE64Qrkxm5JzygTCV4tCqvmOPK+qprxqOHl6LoONQjlYTdeQ7hdRoKUBYKQU3OCcPQEwmYDfGmMX93baW/FvxBEBaLUsSS8EjUamfHDATkjuDWWZcauPNQBQ3setOXmf5YdTnwoFg1Y8CACIV1H3KeN3jdbvvn1u3xPXg2nq2GvnrAbAE5wmhHJn7PTXnfam8NUC6+MVY3SL4wLhuCOJ+jsEdIY4R89KiCJe291lf/SlzfMkZNyP6e2hIVPcz/CjK/3sGr4fJwtcJ8ADALAAkPdVnTH6NL1Erc3S/pcPH/9DLr7zQjlYFTLY6FyTVw0nvaqa6jhWSDUvfLXY4+LYDIVyY7ZYnXBeJVxLcrRnABVyfLlUa7q8DFfStQQAfH8sl5cqivPxgxEVtSCkelks3hzotBIyWPJkOJc2U29QRBGP7a0el2pNd3V09PI5j++fDiShZDEzYwGAEDwz+uTRCGNHCcb2yvsLnVCs1ujAAsMAAAAASUVORK5CYII=",
         "ico_grey": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABvklEQVR42q2TPWuTcRTFf/f+nzQSaOoSjS00JlgsVfvyBYqTe4YsDrrVzaVDxkA3P4JLiw4uDu3cyX6DBBUakJgMjW8EbENLIM9zr0MMaOqi8Wz3nnMvh/sCl6FQCZfTlTDifodMxAFIAK4V715XT90GMBk2v35892VSM9GgEuB1Ml9YWxfVZyAPVEdGzBLAD92s2u006mPtrw0UsBuFew9VUy/Bv+P2wtT3AdSkjOhjkKtmw0efOm9fjWsUagr4QnFjVXVm1/EjG+jiSbux7apNV22etBvbNtBFx49UZ3YXihurgENNBYiAeL6w9kZU7wzOLkohm8pEHj1xuPnTZjuW+HlyNry4ks203Ox9t9O4D0QKxLnCSl40bJr5Xq/X7KvrlrstCZwLnLvbkrpu9XrNvpnviYbNXGElD8Q6GkBqWTWIEO/nb63nBC0heup4cDwgeipoacTF+6pBlNQyf9rr30IBjOGxWeJOVP78of7NsRZuc4IkgiS4zTnWGnFR2SxxY3g8XuO0Q6wZIKL6FHQ2nc0chEG6323Xdzyi6hHVbru+EwbpfjqbOQCdHWkRqNnUh/TfTvmfn4lp3/kHcfECJiXZ5NwAAAAASUVORK5CYII=",
@@ -1073,6 +1152,8 @@ IMG = {
         "tick": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABo0lEQVR42r2SP0gbcRTHv+93d7lorLGYLFoQh1KwowQ3MVNLBymCWVWEdhDBMSbI5Ya04qgIuhQ6dIm0Gv8hOAg66ODi4uIotLRFMGLSXu5+9xyOk0tDKKHU7/R+v/f7vN/78h7w0GJm+heaAMAwWDTN+tDUUqmzefiAVQCY/WKl8ofyMrtlDwGAwSzE3/wVCqyYSXLSn8sJvU1Z0nTxBMTPAOD5GqiuxWARg727bPFXr7EnfyycMM9uWMvBXM2PUx9Lnctj0Ss/CQDWOh6rYWcnGlcHrr/ZH/LDockCs5IiuACx8B/PbdvJrp7IWXaz+tYkcgHAJHKVkP2pI64OlL7LExXatMEsRuHBACB8HxL8VKhKt96mrWSK1RlsfQ1nitZKe0x7cfPTuXBw+8ocpgpyAJEH31swmIVJ5GaKzrgeoUVFFY8qN/Z5S0Trk1JeVSvuy3evQ6ejBVbWUiSDtik4KjNJTnqzmgjrYrc1qsQqJdf5XbYG50dajz3ftXCd3qyyBgDp9XL/+yO5n96wJoJ70NTGNTr/KWpYJOfF/kT+m+4AYSm4XWnQuk0AAAAASUVORK5CYII=",
         "menu_chk_on": "iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAClklEQVR42q2UO4idVRSFv33+c85//zvXO4mv+BhEsLMRElQIiKKghRAtFSwsxGBlJcEUyVWEEEjQ1sbKyoAPJL4asRnwkcYiWAXR0aAxJPO69/6Pc5bFODdzR4lNNmzYxT7rrLX2OdsAkAwzARx4V/2wQc83qJuuGjvC9xbVRawdMD132MY7z9p2cfD4pbtcOTwm8aRlLeScDdMcEDI55yRnm2Z8leu1N5ffuO13JDMke3TEvi7U34eqXOqmCRDXD8P3CtpJveLb8sFvRvzhMFNb1KPQL5eajc1aXS11zX9namS5EalWs7FZh3651Bb1CDPZwZO6iXpy3hXhbnUNmNn1uGxMRS8awSR8JKf2N8rqftdeWYugCrD/0UOX4ZUnAncuGnUCAwNV7ZW16IpSAvKcA7sgvYPVMTz3sOfw44HXDwWkWV8uSsnN3NsB0iVwtmW5L+DSuji0v+DVpwJZcOa7hK4NxADc3HQF0xZuXjDGDZQe1ifw0H0Frz0dMIPTn7V8+WOiH428Y7gzIGdQJ3jxEc97L5c8cI/jl8vijkXj1PORPX3j43Md7y937OlDzrvkz78OuPdWx76h8fYLkXe+aHlmv+eWgfH1+cToo5ZhtcV8d/iZKkH0cPzDhotXPS89Fjj2bATgp4uZtz5pqcLWZbvICMCl2gxw+kdeFeH05y0nPm0AWJ2Iox80XB2L6JnzZduVVJv5sHfYUE8m26wAbh8aZ77t+PkvsToWv14Wgx6k/C8QgU3C3mHjlo/YOrizvvIm1CApZWnQQz9cSLrwZ1YVpS5J6FoKNb7yBu7s8hFbd0gWUjlqx/VKHCyU5kuzIppctEE/WtXbqp2PZrMsLQ4WynZcr4RUjma//8askRu02P4GEuZ6oCIMBcAAAAAASUVORK5CYII=",
         "menu_chk_off": "iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAB/klEQVR42s2UsWtTURTGv+++dxP7XoItbRrbpiAOIkI3dVF3oSJdnMRNEP0LHKQh4OBfoAhu4lKXIgbc1UUdRcRBClbra1NaafMwuffdz6EUUrDQIYMf/OAM53wczj33EAAkkaQA4MnLj8np2fHSyso2RnFQ2wBOnhzF1++b/dvXzuWDtdwPni6/nU5s6T7AK0VRjCoEkOKgkUTRGERRtA3ode76D24tXPopiZTEF+339X4IH2r1qcbmRgbnfdeQgHSwJRJBgo3jdLxWx0a2tloy5vz1+QuZIame94u1+nSjk2Vt3/NzcVydrYSRRjktzwxSCSONOK7O+p6f62RZu1afbvS8XyQpLi19qvRKv78cS5KJfn/37I2rl7/hCHr+6s2pUqny+U+ed8r942dMkgQrqJp3u86mY+tNyWgPHoJpSsamY+t5t+sEVZMkWONcIZKFIWnh4hYZAIjkPwGgFhksXGxIkiycK2T2xwgAzhfCETWQSwAwGJL+XyMBgI0jHrVwIFcAYKyNKCkKkhysb0oGwGFPTwBsSsbB+iBJUmRtRJPnxhHcSdLUuu7WZIsM3OOwFQgtMrju1mSSppbgzp4HgGfL7x5NTjXudLJf7cL5e1G5+iNxhVzl4DrY3Yi5jVj0dmYiGz+cqJ+YX19bfXxz4eLdoX3a4Z2RYR22vyEKbrJ4nW6XAAAAAElFTkSuQmCC",
+        "knob": "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAADo0lEQVR42o1VTW8bVRQ95743Htvjr6SuaSOkRon6gWCFYM2GX8Giv4A1/wl1wxKWrNh0DWqRSpq2IbWT+HNsj+e9e1mMkyppBNzVaPTumXfPPecMn3z5LW4WAds+iZACwExN9eMDV+VvgzDnfau9m9azJE1JAjCzsiiKdb6YX8QQPoa7AWQAe3fudXp3nK+FsijLjWkEQHFpo5l1drq7g9nkfHJ+euNS14Cc84O9g0azlS8mIU5hJMHqCzGUmwKceZfs9u83mu3hyasYw1WvXF4Ezvm9B499UptORjEGoYiQ4iAe4ilORIQSY5hORj6p7T147Jy/ahcAJEkO9vYBLvOJiJAEBQDCCuUM5QwhhykoJEVkmU8ADvb2q95qNJpZZ3fQyLqz8amIr7aFuAY9ep9Z5xHokR9z+jvKBXwTpiJulY87O/faO4PZxXuAvtpRt9fP52PSbVHCEq19O3xq7QNU0Ga2HvLoGUe/wWcwJV0+H3d7/Xx2HkMQAM1WzydpiCWqieIarX394gfrPEIsUOYoFwhL1Hbtyff2yTcIOSggQyx9kjZbvS1H9XoWyoJGADAFvR4+RdJGmIMCCuhAgW6ghR18h8YedAOQxlAW9XoGQIRSSxshFGRFTWGdh2gfIqzA6yqjQEskLet/jViAQiKEopY2hCIgCepW/oQFdB5CHKC4pQgzdB5BfHVAVQmi8tHNEo9/L3G3vIOZwUQulUnB4hiq2EoaNz1EIn8DjRW/ImIwmImaboqV96kZYAZJOf0DxQiuBtOPnCjQiLPnoAPMDN6nm2KlpgJgvc59khoNMIhHOefRMzCBeFiEKUxhEWaoNXnyC2cv4RswNZpP0vU6B+D69w9i2GTtnull4rgaF69QnKP3OZIWJIF4uBR0fPcz//oRLgUMZs4lJC9G70zVA4whTCdn/cGns/Ep6WEKn/H9r5z9af2v0HkMOizf8Ow5Zi/h6lUSmcWsffds+DaGsLUIifl4mGXtRrazzCcirsLCesTjn0APEhpAVxkNMNXYzHZW+XQ+HpIwsypGzcyGJ0eANbOeqpoZTOESJG34BlyKpLXlxUxVm1kPsOHJUdV7lUcEEGM4ef0ilJtu765zXk01qmms+DaNGqOaOue7vbuh3Jy8fnEZbNyS/WG9povZhQFZq9todpxzAAmS4nxSrzcbzY6ITC6GZ6fHdl0ct4T/5Pzv+XT0Ify9r8YvVsvZePT/wx/bPY6H//U7uhb+/wASqwB0PUM8zAAAAABJRU5ErkJggg==",
+        "knob_h": "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAADkUlEQVR42o2VPW8bRxCG35ndu+MdP46kKCpUENuQDdhAZBd2mypwFaTIX8hPSJFflDb+CXGRJmldBqYNC1FEWrJE8sj73t1JQUqwKCvO4Iordh68mLl9jh49fY7tIkA2b8xEDEDEiXM3D1yV/hRClNatdj9oNL0gICIAIlKXZVmkq+WFNeYmbgskAHV3vuh0d5T2TV3WdbUOQsxBGDU7vbg/TObn8/PpVqhrIKX0cP8gjFrpam5sAjDBERwEQlTXNbDUSvcHozBqn568tdZc9fJlECil9+8+1J6/mJ9a5xjCNiUIvDb8NrFmm7IY69xifqY9b//uQ6X0VbsGQEQADffvAZSlc1YeTAa/K199L70n8PsgoF5R8pqmL2n1jlSUpUnUjIf796bHbwCIQA1G9wF0+ntxb5gmH1j5sIX0HsvXP2HwDF4M1mAffozOA9n9Bq6iZEys6yprdXass2WeAqQGowOl9e7enSJbCphsLr3Hcvgz2IfNIW69R4iFLUHA8BmcpdkrqNDURbMVp8uZOMcAolZXe4GxhsTC78mDH+EMXAVSIAIuH1IAUKZy5wfpPyGbGWe1F0St7mbYjUbT1CWBYQsZfYtwF64EMT5RBAiI8eV3IEUipi4bjSYAZmI/CI2piBx0A71DOAsQbiti2FJaBwj3yBljKj8ImZhBRCDnHMRBt8TvQyzodhAI4qAjBLsQ45wQCLSdn/4ryzbw2kmGiECYGSDYnMzqlulcR7gS9QLEzCwQiLATV5W51r5AoV5hOQZriLuVIg7sIZ8gOxHytPaqMnfiGEBRpNoLBA7sYfIbTAFSN0XxEUjT5CVsLszaC4oi3aw/W81NXWqlhX1avaOjX+GHELmRS+AMGm06/ZPe/y4q0qxNXWarOQA1GN0X50Dc7e+V+ZJUQMsxrEXvEMqHWIhs5sI+dEjv/6A3v0Ac4NrxYHY+LdLl5ooQoSqyRhgFjVZV5aQ0zV4hGZMfw4+hGlAexCL7h45e0NELiHOgKIqrIr04PV5vjx49fb722VojALI0IVZkCxAj3EMwABGqBPkJbCEqFJEoagM4OfrLWrNpH4wO1t+OiEuTWdiMW+2eqUsLFlKoE8omyKdSLwRK2NNKtTv9qiymx+NLsdG2Ia01k79fr1UbbVRbi2xU62lPe4E11cWHyWdUu76T8/PJcnH2kfzVWv5lniWzs/8vfwBkjVnMTj/3O7qW6F+UX+ea8GlwFAAAAABJRU5ErkJggg==",
         "ico_system": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABlUlEQVR42q2TMW4UQRBFf0+P18a7gCwhGckHgAgBB0DESFzAQuI+cAKusCGBBYHViIDIoQMICJCwxODd3pme6enume75DhZbC9gErF9Y+r/0S1UF/AHJjKS8pC5JZvgX0+n0wmit3XM9n7Ydn9Q1dy/T/IZSKgeAn4vmsYvpbWWD6bnEhoG+S++/L5qH52n+ig0Ap7p9EWIyiWTtEnXlSl3559q41zbEme9iPC3b/VXP+cxi0YRH1ve28ZHzygXTxkEbP39zdLQBAF+1vm3b7tCF3mtdPyApSGZQijkA6Mq/G0jOyrafV24wbaQ2Xp8Yc0dxqTkuiol1fTEr3Yfl2Ms6rOVeZYMpm26YV25YbfCtLHd+JR0BwKx0rxrXD0XT3AWADAC6Id7b3h7dTClRCCGuWNJAUkiJg/FWLkaU9y8arEMGAKMs/9K2XS2lFCR5lVYIwZTwzPrITqTPAJApxXw8Ficp8tOt8YYgmVZdeZZJReZCiO64KCY3NvOXPsSPu5PJD6WYr7/GtQ/pWk75Wp7pf9/5DEXYw/ojAlF3AAAAAElFTkSuQmCC",
         "ico_light": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAB40lEQVR42pVTO27bQBScR9G/IC4M5BT2CawUjgu3duUune0YSOdcQE1yAhc5ggGV6RN2agIDqdkQSBeIy8/K5K5IWpNCS4JSlACZhsu3+z4zOws4kPRIDkiK+99Oi/pTnJmzdt99uzMbQXIAAFNynyRVXt67uN8W6cNrg0lhz1VqbkTkGQAM0ORF/Y0iP1xHisgi0dVJlvHAFZWuo9LmliQzXb1zdLx1emluP5BkOjOn/Wk7fkqb66kuLgDgcjwelBWHZcXj0chNmZuHOLd3/RyQFJJeEAR+21Gp+ZGdNxNTk6Ymbd1MYm0P2/0gCPyNmpDciqJoV+XmcSmgqVVuard+DMNwh6S/kpRk5j3J78nMfgaAX6p8beoFVW7rRFsm2lLltl7GqiEApNpckfwYZ+bMx/9AGgGABeQtgDci+IOCH4bhzt8oRFG0S3KL5B7JlyS3OxH7gsTaHtq6J+K8mSg1P/qX+zwAiHN7l+TmAQBGI3plxeOy4vByPF66UxcXSpvrdQ8MACCdmVOSdGYZbDCS50xGpc1tl9s+jCzjQaKrk/6DibW5yp6qrz/Jvc4jqblJCnu+YqZ1Ou1dq7y8J8kpub8ydg9+L1EAeCLyTNLF5EtWNvrVC3/uji1cEYrIAgB+Axll5iSjC/krAAAAAElFTkSuQmCC",
         "ico_grey": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABnElEQVR42q1TzWoTURg938yYTpOSRGmIDAiShRSE0geQYh+h276ALyDduXJX7AP4Ctl03UWJLyEUF0GQDIaEyeRO5ubOzdw5XdhKq6WI6YFv83EO3/n+gD9A0iPp35P3SXp4CP1+/7cwy9hVlvvKcj/L2L2P81cFABjPFnvGunNtK95A24rGuvPxbLF3m3vHNgBMUn1kbFnqwk0TVZwmSr/5FcWpLtzU2LKcpProtuamZ0mSbHdZrEyu7cVoxDoAKKU6SqkOAIxGrOfaXiyLlUmSbJekkPRkMGBwcCDlNF1+CWv+6x/5vPfUhfVa/ck7AC+vTX63evV55hv9otEaGuu+brc33w4GDAQAxovF84a/EZui/LTd3jxOlPnAiq8gkl7bbIsn3541w4/TdHkSbgTvc1dE3a2tnx4A1OjvNMJARHgWx6rDCj2IzAXwBfAhMmeFXhyrjgjPGmEgNfo7APDwXv8BHgBYcZe5KUnKYRQ1J+JhCLJFwBFwIFviYRhFzQkph7kpacVdAsDaQ1x7jesf0qOc8qM80/++8xV3patnCv4eMQAAAABJRU5ErkJggg==",
@@ -1359,9 +1440,10 @@ def key_color(h):
 class PopupMenu(tk.Toplevel):
     """A dropdown in tidy's own style (the standard Windows menu looks out of place).
     items: (label, on_click, on_delete or None). An item with no on_click is a muted heading.
-    footer: (label, on_click[, None, image]) shown under a line."""
+    footer: (label, on_click[, None, image]) shown under a line.
+    build: makes extra content under the items, e.g. build(box) for the Text size slider."""
 
-    def __init__(self, anchor, items, empty_text="", footer=None, width=280):
+    def __init__(self, anchor, items, empty_text="", footer=None, width=280, build=None):
         super().__init__(anchor)
         self.withdraw()
         self.overrideredirect(True)
@@ -1416,6 +1498,8 @@ class PopupMenu(tk.Toplevel):
             row(*item, muted=item[1] is None)
         if not items and empty_text:
             row(empty_text, None, muted=True)
+        if build:
+            build(box)
         if footer:
             tk.Frame(box, bg=C["border"], height=1).pack(fill="x", pady=6, padx=4)
             row(*footer)
@@ -1456,6 +1540,105 @@ class PopupMenu(tk.Toplevel):
         except tk.TclError:
             pass
         self.destroy()
+
+
+class TextSizeSlider:
+    """The Aa popup's slider: one line for each 10% step from 80% to 150%; the chosen step shows its percentage.
+    100% is the size recommended for the screen. The text in tidy changes while you move it."""
+
+    LABELS = ()  # steps that always show their percentage; Rhea chose: only the step you're on shows one
+
+    def __init__(self, box, app):
+        self.app, F = app, app.F
+        self.value = app.text_size
+        self.hover = False
+        self.pending = None
+        self.pad = pt(10) * 3 // 2    # room for the handle and the end labels
+        self.w = pt(10) * 24          # the slider's width
+        self.ty = 14                  # where the line runs
+
+        head = tk.Frame(box, bg=C["card"])
+        head.pack(fill="x", padx=10, pady=(0, 4))
+        self.label = tk.Label(head, bg=C["card"], fg=C["text"], font=(F, pt(13), "bold"))
+        self.label.pack(side="left")
+        self.note = tk.Label(head, bg=C["card"], fg=C["muted"], font=(F, pt(9)))
+        self.note.pack(side="left", padx=(8, 0), pady=(4, 0))
+        self.reset = tk.Label(head, text="Reset", bg=C["card"], fg=C["accent2"], font=(F, pt(9)), cursor="hand2")
+        self.reset.bind("<Button-1>", lambda _e: self.choose(DEFAULT_TEXT_PERCENT, now=True))
+
+        row = tk.Frame(box, bg=C["card"])
+        row.pack(fill="x", padx=6, pady=(0, 8))
+        tk.Label(row, text="A", bg=C["card"], fg=C["muted"], font=(F, pt(8))).pack(side="left", anchor="n", pady=(4, 0))
+        self.cv = tk.Canvas(row, width=self.w, height=self.ty + 30 + pt(7) * 2, bg=C["card"],
+                            highlightthickness=0, bd=0, cursor="hand2")
+        self.cv.pack(side="left")
+        tk.Label(row, text="A", bg=C["card"], fg=C["muted"], font=(F, pt(12))).pack(side="left", anchor="n")
+
+        self.cv.bind("<Button-1>", lambda e: self.choose(self.nearest(e.x)))
+        self.cv.bind("<B1-Motion>", lambda e: self.choose(self.nearest(e.x)))
+        self.cv.bind("<ButtonRelease-1>", lambda _e: self.apply())
+        self.cv.bind("<Enter>", lambda _e: self.set_hover(True))
+        self.cv.bind("<Leave>", lambda _e: self.set_hover(False))
+        self.cv.bind("<MouseWheel>", lambda e: self.step(1 if e.delta > 0 else -1))
+        self.cv.bind("<Button-4>", lambda _e: self.step(1))   # mouse wheel on Linux
+        self.cv.bind("<Button-5>", lambda _e: self.step(-1))
+        popup = box.winfo_toplevel()
+        for key, d in (("Left", -1), ("Down", -1), ("Right", 1), ("Up", 1)):
+            popup.bind(f"<{key}>", lambda _e, d=d: self.step(d))
+        self.draw()
+
+    def x(self, i):
+        return self.pad + i * (self.w - 2 * self.pad) / (len(TEXT_STEPS) - 1)
+
+    def nearest(self, x):
+        return TEXT_STEPS[min(range(len(TEXT_STEPS)), key=lambda i: abs(self.x(i) - x))]
+
+    def step(self, d):
+        i = max(0, min(len(TEXT_STEPS) - 1, TEXT_STEPS.index(self.value) + d))
+        self.choose(TEXT_STEPS[i], now=True)
+
+    def set_hover(self, on):
+        self.hover = on
+        self.draw()
+
+    def choose(self, percent, now=False):
+        if percent != self.value:
+            self.value = percent
+            self.draw()
+        if self.pending:  # while dragging, tidy restyles its text a moment after you stop on a step
+            self.app.after_cancel(self.pending)
+        self.pending = self.app.after(1 if now else 150, self.apply)
+
+    def apply(self):
+        if self.pending:
+            self.app.after_cancel(self.pending)
+            self.pending = None
+        self.app.set_text_size(self.value)
+
+    def draw(self):
+        cv, F, ty = self.cv, self.app.F, self.ty
+        cv.delete("all")
+        i_now = TEXT_STEPS.index(self.value)
+        x0, xn, xv = self.x(0), self.x(len(TEXT_STEPS) - 1), self.x(i_now)
+        cv.create_line(x0, ty, xn, ty, width=4, capstyle="round", fill=C["border"])
+        cv.create_line(x0, ty, xv, ty, width=4, capstyle="round", fill=C["accent"])
+        for i, p in enumerate(TEXT_STEPS):
+            x, here = self.x(i), p == self.value
+            tall = 4 if p == DEFAULT_TEXT_PERCENT else 0  # the recommended size gets a longer line
+            cv.create_line(x, ty + 11, x, ty + 17 + tall, width=2,
+                           fill=C["accent"] if i <= i_now else C["muted"])
+            if p not in self.LABELS and not here:
+                continue
+            cv.create_text(x, ty + 25, text=f"{p}%", anchor="n", fill=C["text"] if here else C["muted"],
+                           font=(F, pt(7), "bold") if here else (F, pt(7)))
+        cv.create_image(xv, ty, image=self.app.round_imgs["knob_h" if self.hover else "knob"])
+        self.label.configure(text=f"{self.value}%")
+        if self.value == DEFAULT_TEXT_PERCENT:
+            self.note.configure(text="Recommended")
+            self.reset.pack_forget()
+        else:
+            self.note.configure(text="")
+            self.reset.pack(side="right", pady=(4, 0))
 
 
 class RuleBox:
@@ -3035,8 +3218,9 @@ class App(tk.Tk):
         super().__init__()
         self.title("tidy")
         self.settings = load_settings()
-        self.text_size = self.settings.get("text_size", DEFAULT_TEXT_SIZE)
-        TEXT["factor"] = text_factor(self.text_size)
+        TEXT["screen"] = windows_scale_ratio()  # 100% = the size Windows recommends for this screen
+        self.text_size = text_percent(self.settings.get("text_size", DEFAULT_TEXT_PERCENT))
+        set_text_percent(self.text_size)
         self.fit_window_to_text(first=True)
         setup_theme(self)
         self.view = self.settings.get("view", "system")
@@ -3067,7 +3251,7 @@ class App(tk.Tk):
         self.theme_btn = ttk.Button(head, text="▾", compound="left", takefocus=False, width=2,
                                     command=self.show_theme_menu)
         self.theme_btn.pack(side="right")
-        # Text size: Aa opens Small / Default / Large / Larger (also Ctrl or Cmd with + and -)
+        # Text size: Aa opens a slider from 80% to 150% (also Ctrl or Cmd with + and -)
         self.text_btn = ttk.Button(head, text="Aa ▾", takefocus=False, width=5, command=self.show_text_menu)
         self.text_btn.pack(side="right", padx=(0, 10))
         ttk.Button(head, text="About", style="Seg.TButton", takefocus=False, width=7,
@@ -3318,22 +3502,19 @@ class App(tk.Tk):
             self.geometry(f"{min(1120, sw)}x{min(940, sh)}")
 
     def show_text_menu(self):
-        items = [("TEXT SIZE", None, None)]
-        items += [(label, lambda k=key: self.set_text_size(k), None, None, key == self.text_size)
-                  for key, label, _f in TEXT_SIZES]
-        PopupMenu(self.text_btn, items, width=170)
+        PopupMenu(self.text_btn, [("TEXT SIZE", None, None)], width=pt(10) * 26,
+                  build=lambda box: TextSizeSlider(box, self))
 
     def step_text_size(self, d):
-        keys = [k for k, _l, _f in TEXT_SIZES]
-        i = keys.index(self.text_size) if self.text_size in keys else 1
-        self.set_text_size(keys[max(0, min(len(keys) - 1, i + d))])
+        i = TEXT_STEPS.index(self.text_size) + d
+        self.set_text_size(TEXT_STEPS[max(0, min(len(TEXT_STEPS) - 1, i))])
 
-    def set_text_size(self, key):
-        if key == self.text_size:
+    def set_text_size(self, percent):
+        if percent == self.text_size:
             return
-        self.text_size = key
-        update_settings(self.settings, lambda s: s.update(text_size=key))
-        TEXT["factor"] = text_factor(key)
+        self.text_size = percent
+        update_settings(self.settings, lambda s: s.update(text_size=percent))
+        set_text_percent(percent)
         for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
             try:
                 tkfont.nametofont(name).configure(size=fs(10))
@@ -3342,7 +3523,8 @@ class App(tk.Tk):
         set_theme(self, self.mode)  # the text styles pick up the new size; the window and buttons stay as they are
         for t in self.tabs:
             t.refresh()
-        self.status.config(text=f"Text size: {dict((k, l) for k, l, _f in TEXT_SIZES)[key]}", style="Muted.TLabel")
+        note = " (recommended)" if percent == DEFAULT_TEXT_PERCENT else ""
+        self.status.config(text=f"Text size: {percent}%{note}", style="Muted.TLabel")
 
     def show_theme_menu(self):
         items = [(label, lambda k=key: self.set_view(k), None, self.round_imgs["ico_" + key], key == self.view)

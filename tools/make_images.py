@@ -135,6 +135,18 @@ def menu_check(on, P, size=18):
     return im.resize((size, size), Image.LANCZOS)
 
 
+def knob(P, dot, size=24):
+    """The Text size slider's handle: a round button with a blue dot (bigger while hovered or dragged)."""
+    n = size * S
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    face = "#ffffff" if P["card"] == "#ffffff" else P["hover"]
+    d.ellipse([S, S, n - S - 1, n - S - 1], fill=rgba(face), outline=rgba(P["border"]), width=S)
+    c, r = n / 2, dot * S
+    d.ellipse([c - r, c - r, c + r, c + r], fill=rgba(P["accent"]))
+    return im.resize((size, size), Image.LANCZOS)
+
+
 def on(im, bg):
     """Blend onto the color behind it so the image is solid (much faster for Tk to draw)."""
     base = Image.new("RGBA", im.size, rgba(bg))
@@ -204,6 +216,8 @@ def pieces(P):
     out["tick"] = tick(P["accent2"])
     out["menu_chk_on"] = menu_check(True, P)
     out["menu_chk_off"] = menu_check(False, P)
+    out["knob"] = on(knob(P, 5.5), P["card"])
+    out["knob_h"] = on(knob(P, 7), P["card"])
     for kind in ("system", "light", "grey", "dark"):
         out["ico_" + kind] = theme_icon(kind, P["text"])
     return out
