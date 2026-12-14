@@ -1790,7 +1790,7 @@ class RuleBox:
         preset_btn.pack(side="left", padx=(12, 0))
         clear_btn = ttk.Button(head, text="Clear", width=6, style="Ghost.TButton", command=self.clear)
         clear_btn.pack(side="right")
-        example_text = ("Each file type gets its own prefix,\nlike  SM_ .fbx .obj, T_ .png .tga\n"
+        example_text = ("Each file type gets its own prefix:\nSM_ .fbx .obj, T_ .png .tga\n"
                         "Files that already start with it are skipped.")
         date_row = []
         if self.show_date:  # where {date} comes from; shown for Photography, or when a box has {date}
@@ -1803,17 +1803,15 @@ class RuleBox:
                 g.grid(row=r, column=0, columnspan=2, sticky="we", pady=(6 if r else 0, 0))
                 group(g, heading, rows)
                 r += 1
-                if show_types and i == 0:
-                    ttk.Label(body, text=example_text, style="CardHint.TLabel", justify="left", wraplength=300).grid(
-                        row=r, column=0, columnspan=2, sticky="w", pady=(0, 2))
-                    r += 1
+                if i == 0:  # the notes about prefixes and suffixes go right under those boxes
+                    for text in ([example_text] if show_types else []) + ([hint] if hint else []):
+                        ttk.Label(body, text=text, style="CardHint.TLabel", justify="left", wraplength=300).grid(
+                            row=r, column=0, columnspan=2, sticky="w", pady=(2, 2))
+                        r += 1
             if date_row:
                 date_row[0].grid(row=r, column=0, sticky="w", padx=(0, 8), pady=(8, 3))
                 date_row[1].grid(row=r, column=1, sticky="w", pady=(8, 3))
                 r += 1
-            if hint:
-                ttk.Label(body, text=hint, style="CardHint.TLabel", wraplength=300, justify="left").grid(
-                    row=r, column=0, columnspan=2, sticky="w", pady=(8, 0))
             weights = {1: 1}
         else:
             # groups side by side with a thin line between them
@@ -1829,7 +1827,7 @@ class RuleBox:
                 c += 1
             span = c
             r = 1
-            for text in (["Prefix by type: e" + example_text[1:]] if show_types else []) + ([hint] if hint else []):
+            for text in ([example_text] if show_types else []) + ([hint] if hint else []):
                 # the long layout has room to join the first two lines
                 ttk.Label(body, text=text.replace("\n", "  ", 1), style="CardHint.TLabel", justify="left",
                           wraplength=820).grid(
