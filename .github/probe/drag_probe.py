@@ -59,4 +59,24 @@ app.set_layout("stacked"); app.update()
 drag("Rename Files, Stacked")
 app.show_tab(3); app.update()
 drag("Duplicates, Stacked")
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    u.GetClassLongPtrW.restype = ctypes.c_size_t
+    u.GetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+    u.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_size_t]
+    GCL_STYLE = -26
+    names = ctypes.create_unicode_buffer(256)
+    for label, hwnd in (("wrapper", int(app.wm_frame(), 16)), ("toplevel", app.winfo_id()), ("child", app.stack.winfo_id())):
+        u.GetClassNameW(hwnd, names, 256)
+        print(label, names.value, hex(u.GetClassLongPtrW(hwnd, GCL_STYLE)), flush=True)
+    for hwnd in (int(app.wm_frame(), 16), app.winfo_id(), app.stack.winfo_id()):
+        st = u.GetClassLongPtrW(hwnd, GCL_STYLE)
+        u.SetClassLongPtrW(hwnd, GCL_STYLE, st & ~0x3)  # drop CS_VREDRAW | CS_HREDRAW
+    drag("NO-REDRAW Duplicates")
+    app.show_tab(0); app.update()
+    drag("NO-REDRAW Rename Stacked")
+    app.set_layout("columns"); app.update()
+    drag("NO-REDRAW Rename Columns")
 app.destroy()
