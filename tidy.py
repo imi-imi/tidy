@@ -3354,6 +3354,30 @@ def place_window(saved, areas, frame=(0, 40)):
 
 
 # ---------------------------------------------------------------- main window
+RESIZE_FRAME_MS = 33  # while you drag the window edge, tidy lays itself out at most this often (about 30 times a second)
+
+
+def stop_full_repaints(window):
+    """Windows only. Tk's window classes ask Windows to repaint every widget whenever a window changes
+    size, even widgets that didn't move, so each step of dragging the window edge repainted all of tidy.
+    Tk already redraws the widgets whose size changes, so tidy turns that off (once, for its window classes)."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        user32.GetClassLongPtrW.restype = ctypes.c_size_t
+        user32.GetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_size_t]
+        GCL_STYLE, CS_VREDRAW, CS_HREDRAW = -26, 0x1, 0x2
+        for hwnd in (int(window.wm_frame(), 16), window.winfo_id()):  # the frame class and the widget class
+            style = user32.GetClassLongPtrW(hwnd, GCL_STYLE)
+            user32.SetClassLongPtrW(hwnd, GCL_STYLE, style & ~(CS_VREDRAW | CS_HREDRAW))
+    except Exception:
+        pass
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -3376,8 +3400,16 @@ class App(tk.Tk):
         if self.layout_mode not in LAYOUTS:
             self.layout_mode = DEFAULT_LAYOUT
 
+        # Everything sits on one panel that follows the window edge as you drag it, at most RESIZE_FRAME_MS
+        # apart (see on_window_resize). Laying the whole window out again on every step of the drag, which
+        # Windows sends far more often than the screen can show, is what made resizing lag.
+        self.body = ttk.Frame(self)
+        self._fit_job = None
+        self._fit_at = 0.0
+        self.bind_class("TidyWindow", "<Configure>", self.on_window_resize, add="+")  # the window only, not every widget
+
         head = ttk.Frame(self, padding=(22, 16, 22, 6))
-        head.pack(fill="x")
+        head.pack(in_=self.body, fill="x")
         ttk.Label(head, image=self.logo_imgs["40"]).pack(side="left", padx=(0, 10))
         name = ttk.Frame(head)
         name.pack(side="left")
@@ -3400,7 +3432,7 @@ class App(tk.Tk):
         self.mark_view()
 
         bar = ttk.Frame(self, padding=(22, 8, 22, 12))
-        bar.pack(side="bottom", fill="x")
+        bar.pack(in_=self.body, side="bottom", fill="x")
         self.status = ttk.Label(bar, text="Ready", style="Muted.TLabel")
         self.status.pack(side="left")
         self.undo_btn = ttk.Button(bar, text="↶  Undo Last Action", command=self.undo, state="disabled")
@@ -3422,12 +3454,12 @@ class App(tk.Tk):
 
         # Tabs: every page is built once. Switching just puts the finished page on screen, so nothing is rebuilt.
         tabbar = self.tabbar = ttk.Frame(self, padding=(16, 0, 16, 0))
-        tabbar.pack(fill="x")
+        tabbar.pack(in_=self.body, fill="x")
         # Only the page you see is on screen; the others are taken off and catch up on the window size
         # when you open them. On Windows every page on screen, even one covered by another, costs time
         # on each step of dragging the window edge, so keeping all five there made resizing laggy.
         stack = self.stack = ttk.Frame(self)
-        stack.pack(fill="both", expand=True, padx=16)
+        stack.pack(in_=self.body, fill="both", expand=True, padx=16)
         stack.bind("<Configure>", lambda _e: self.fit_page(self.shown_page()))
 
         self.files_tab = RenameFilesTab(stack, self)
@@ -3723,6 +3755,26 @@ class App(tk.Tk):
 
     def shown_page(self):
         return self.home if getattr(self, "home_showing", True) else self.current_tab()
+
+    def on_window_resize(self, e):
+        """Follow the window edge live, but lay out at most once per RESIZE_FRAME_MS; the last size of a
+        drag always gets laid out."""
+        if e.widget is not self:
+            return
+        if not self.body.place_info().get("width"):  # the first time the window shows
+            stop_full_repaints(self)
+        wait = RESIZE_FRAME_MS - (time.monotonic() - self._fit_at) * 1000
+        if wait <= 0:
+            self.fit_body()
+        elif not self._fit_job:
+            self._fit_job = self.after(int(wait) + 1, self.fit_body)
+
+    def fit_body(self):
+        if self._fit_job:
+            self.after_cancel(self._fit_job)
+            self._fit_job = None
+        self._fit_at = time.monotonic()
+        self.body.place(x=0, y=0, width=self.winfo_width(), height=self.winfo_height())
 
     def fit_page(self, page):
         """Make a page fill the space under the tabs."""
