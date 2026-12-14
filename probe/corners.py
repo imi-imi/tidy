@@ -37,9 +37,10 @@ def run(i=0):
         app.show_theme_menu()
         def done():
             shot(f"menu-{view}")
-            for w in app.winfo_children():
-                if isinstance(w, tidy.PopupMenu):
+            for w in list(app.winfo_children()) + list(app.theme_btn.winfo_toplevel().winfo_children()):
+                if isinstance(w, tidy.PopupMenu) and w.winfo_exists():
                     w.close()
+            app.event_generate("<Escape>")
         app.after(1200, done)
     app.after(2500, run, i + 1)
 
