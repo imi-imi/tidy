@@ -7,10 +7,12 @@ Run:  python tidy.py
 Needs only Python 3.8+ (tkinter is included with the standard Windows/Mac installer).
 """
 
+import io
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -432,6 +434,121 @@ def file_date(path):
         return None
 
 
+# Where {date} comes from. Saved in settings as date_from.
+DATE_SOURCES = (("taken", "Date taken"), ("modified", "Date modified"), ("today", "Today"))
+DEFAULT_DATE_SOURCE = "taken"
+DATE_HINT = "No camera date? Uses date modified"
+EXIF_DATE_RE = re.compile(rb"((?:19|20)\d\d):(0[1-9]|1[0-2]):(0[1-9]|[12]\d|3[01]) [0-2]\d:[0-5]\d:[0-5]\d")
+_taken_cache = {}
+
+
+def _tiff_date(f, base):
+    """Date taken from a TIFF/Exif block that starts at `base` in the open file f, as 2026-03-14 (or None).
+    Looks for DateTimeOriginal (then DateTimeDigitized) in the Exif folder of tags and the first folder."""
+    def read(off, n):
+        f.seek(base + off)
+        b = f.read(n)
+        if len(b) < n:
+            raise ValueError("short read")
+        return b
+    order = {b"II": "<", b"MM": ">"}.get(read(0, 2))
+    if not order or struct.unpack(order + "H", read(2, 2))[0] != 42:
+        return None
+
+    def tags(ifd_off):
+        count = struct.unpack(order + "H", read(ifd_off, 2))[0]
+        if count > 1000:
+            raise ValueError("not a tag list")
+        out = {}
+        for i in range(count):
+            tag, typ, n, val = struct.unpack(order + "HHI4s", read(ifd_off + 2 + i * 12, 12))
+            out[tag] = (typ, n, val)
+        return out
+
+    def text(entry):
+        typ, n, val = entry
+        if typ != 2 or not 19 <= n <= 64:
+            return None
+        m = EXIF_DATE_RE.match(read(struct.unpack(order + "I", val)[0], n))
+        return f"{m.group(1).decode()}-{m.group(2).decode()}-{m.group(3).decode()}" if m else None
+
+    ifd0 = tags(struct.unpack(order + "I", read(4, 4))[0])
+    folders = [ifd0]
+    if 0x8769 in ifd0:  # pointer to the Exif folder
+        folders.insert(0, tags(struct.unpack(order + "I", ifd0[0x8769][2])[0]))
+    for folder in folders:
+        for tag in (0x9003, 0x9004):  # DateTimeOriginal, DateTimeDigitized
+            if tag in folder:
+                d = text(folder[tag])
+                if d:
+                    return d
+    # older cameras and some phones only write DateTime (when the camera saved the photo)
+    return text(ifd0[0x0132]) if 0x0132 in ifd0 else None
+
+
+def _read_date_taken(path):
+    with open(path, "rb") as f:
+        head = f.read(4)
+        if head[:2] == b"\xff\xd8":  # JPEG: walk the blocks at the start until the Exif one
+            f.seek(2)
+            while True:
+                marker = f.read(4)
+                if len(marker) < 4 or marker[0] != 0xFF or marker[1] in (0xDA, 0xD9):
+                    return None
+                size = struct.unpack(">H", marker[2:])[0]
+                start = f.tell()
+                if marker[1] == 0xE1 and f.read(6) == b"Exif\x00\x00":
+                    return _tiff_date(f, start + 6)
+                f.seek(start + size - 2)
+        if head in (b"II*\x00", b"MM\x00*"):  # TIFF and the raw files built on it (CR2, NEF, ARW, DNG...)
+            d = _tiff_date(f, 0)
+            if d:
+                return d
+        # anything else (HEIC, CR3, PNG, WebP...): look for an Exif block near the start of the file
+        f.seek(0)
+        buf = f.read(1 << 20)
+    # CMT = Canon CR3's Exif boxes, eXIf = PNG's Exif chunk, EXIF = WebP's (its size comes first)
+    for mark in (b"Exif\x00\x00", b"CMT2", b"CMT1", b"eXIf", b"EXIF"):
+        i = buf.find(mark)
+        while i != -1:
+            for at in (i + len(mark), i + len(mark) + 4):
+                if buf[at:at + 4] in (b"II*\x00", b"MM\x00*"):
+                    try:
+                        d = _tiff_date(io.BytesIO(buf), at)
+                    except (ValueError, struct.error):
+                        d = None
+                    if d:
+                        return d
+            i = buf.find(mark, i + 1)
+    return None
+
+
+def date_taken(path):
+    """When the photo was taken, from its Exif data, as 2026-03-14. None if the file doesn't say.
+    Remembered per file, so the preview doesn't read every photo again on each keypress."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (path, st.st_mtime_ns, st.st_size)
+    if key not in _taken_cache:
+        try:
+            _taken_cache[key] = _read_date_taken(path)
+        except (OSError, ValueError, struct.error, IndexError):
+            _taken_cache[key] = None
+    return _taken_cache[key]
+
+
+def date_for(path, source=DEFAULT_DATE_SOURCE):
+    """The date {date} becomes for this file: Date taken (date modified if the file has none),
+    Date modified, or None for Today."""
+    if source == "today" or not path:
+        return None  # apply_rename then uses today
+    if source == "taken" and os.path.isfile(path):
+        return date_taken(path) or file_date(path)
+    return file_date(path)
+
+
 def apply_rename(stem, r, date=None, ext=""):
     """r = dict(pre, suf, find, repl, types). Find/replace first, then the prefix for the file type,
     then add prefix/suffix. {date} becomes `date` (today if none is given)."""
@@ -470,13 +587,15 @@ def safe_name(name, fallback):
 FRAME_RE = re.compile(r"^(.+?)(\.\d+)$")  # image sequences: Barrel.0001.exr, shot_plate.1001.exr
 
 
-def rename_file(filename, r, path=None):
-    """path (optional) is where the file is now, so {date} can use the file's own date.
+def rename_file(filename, r, path=None, date_from=DEFAULT_DATE_SOURCE):
+    """path (optional) is where the file is now, so {date} can use the file's own date
+    (date_from: "taken", "modified" or "today", see DATE_SOURCES).
     A frame number before the extension stays at the end: plate.1001.exr + _v001 = plate_v001.1001.exr"""
     stem, ext = os.path.splitext(filename)
     m = FRAME_RE.match(stem)
     base, frame = (m.group(1), m.group(2)) if m else (stem, "")
-    new = (apply_rename(base, r, file_date(path) if path else None, ext) or base) + frame
+    date = date_for(path, date_from) if path and any(DATE_TOKEN in (v or "") for v in r.values()) else None
+    new = (apply_rename(base, r, date, ext) or base) + frame
     if new == stem:
         return filename
     return safe_name(new + ext, filename)
@@ -1151,6 +1270,7 @@ class RuleBox:
 
     def __init__(self, parent, title, on_change, hint=None, show_types=False, remember=False):
         self.remember = remember  # Rename Files remembers the last preset and boxes between runs
+        self.show_date = show_types  # the "Date from" choice is for files (it's where photos have a date taken)
         # "Prefix by file type" only makes sense for files, so only the Rename Files tab shows it
         keys = RULE_KEYS if show_types else tuple(k for k in RULE_KEYS if k != "types")
         self.vars = {k: tk.StringVar() for k in keys}
@@ -1160,8 +1280,14 @@ class RuleBox:
         for columns in (True, False):
             self.cards[columns] = self.build(parent, title, hint, show_types, columns)
         self.columns = False
+        self.on_change = on_change
         for v in self.vars.values():
             v.trace_add("write", lambda *_: on_change())
+        if self.show_date:
+            self.mark_date_from()
+            self.update_date_row()
+            for v in self.vars.values():
+                v.trace_add("write", lambda *_: self.update_date_row())
 
     def build(self, parent, title, hint, show_types, columns):
         """One copy of the card. Columns: one box per row, for the narrow card on the left.
@@ -1175,6 +1301,10 @@ class RuleBox:
         clear_btn = ttk.Button(body, text="Clear", width=6, style="Ghost.TButton", command=self.clear)
         preset_btn = ttk.Button(body, text="Presets ▾", style="Ghost.TButton", command=self.show_presets)
         example_text = "Example:  SM_ .fbx .obj, T_ .png .tga   Files that already start with the prefix are skipped."
+        date_row = []
+        if self.show_date:  # where {date} comes from; shown for Photography, or when a box has {date}
+            date_btn = ttk.Button(body, style="Ghost.TButton", command=lambda: self.show_date_from(date_btn))
+            date_row = [ttk.Label(body, text="Date from", style="Card.TLabel"), date_btn]
         if columns:
             preset_btn.grid(row=0, column=0, sticky="w", pady=(0, 6))
             clear_btn.grid(row=0, column=1, sticky="e", pady=(0, 6))
@@ -1188,6 +1318,10 @@ class RuleBox:
                 ttk.Label(body, text=example_text, style="CardHint.TLabel", justify="left", wraplength=300).grid(
                     row=r + 1, column=0, columnspan=2, sticky="w", pady=(2, 0))
                 r += 2
+            if date_row:
+                date_row[0].grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
+                date_row[1].grid(row=r, column=1, sticky="w", pady=4)
+                r += 1
             if hint:
                 ttk.Label(body, text=hint, style="CardHint.TLabel", wraplength=300, justify="left").grid(
                     row=r, column=0, columnspan=2, sticky="w", pady=(8, 0))
@@ -1202,13 +1336,48 @@ class RuleBox:
                 ttk.Entry(body, textvariable=self.vars["types"]).grid(row=2, column=1, columnspan=3, sticky="we", pady=4)
                 ttk.Label(body, text=example_text, style="CardHint.TLabel", justify="left", wraplength=560).grid(
                     row=3, column=1, columnspan=3, sticky="w")
+            if date_row:
+                date_row[0].grid(row=4, column=0, sticky="w", padx=(0, 8), pady=4)
+                date_row[1].grid(row=4, column=1, sticky="w", pady=4)
             clear_btn.grid(row=0, column=4, padx=(12, 0))
             preset_btn.grid(row=1, column=4, padx=(12, 0))
             weights = {1: 1, 3: 1}
         for c in range(5):
             body.columnconfigure(c, weight=weights.get(c, 0))
+        for w in date_row:
+            w.grid_remove()  # update_date_row shows it when it's needed
         return {"outer": body.master, "body": body, "preset_btn": preset_btn, "clear_btn": clear_btn,
-                "entries": [e for _l, e in fields]}
+                "entries": [e for _l, e in fields], "date_row": date_row}
+
+    # ---- "Date from": what {date} becomes (Date taken / Date modified / Today), saved in settings
+    def date_from(self):
+        app = self.preset_btn.winfo_toplevel()
+        return app.settings.get("date_from", DEFAULT_DATE_SOURCE)
+
+    def mark_date_from(self):
+        label = dict(DATE_SOURCES).get(self.date_from(), DATE_SOURCES[0][1])
+        for c in self.cards.values():
+            if c["date_row"]:
+                c["date_row"][1].config(text=f"{label}  ▾")
+
+    def update_date_row(self):
+        """Show "Date from" in the Photography Workflow, or whenever a box has {date} in it."""
+        app = self.preset_btn.winfo_toplevel()
+        show = getattr(app, "workflow", None) == "photo" or any(DATE_TOKEN in v.get() for v in self.vars.values())
+        for c in self.cards.values():
+            for w in c["date_row"]:
+                w.grid() if show else w.grid_remove()
+
+    def show_date_from(self, btn):
+        current = self.date_from()
+        items = [(label, lambda k=key: self.set_date_from(k), None, None, key == current) for key, label in DATE_SOURCES]
+        PopupMenu(btn, items + [(DATE_HINT, None, None)], width=230)
+
+    def set_date_from(self, key):
+        app = self.preset_btn.winfo_toplevel()
+        update_settings(app.settings, lambda s: s.update(date_from=key))
+        self.mark_date_from()
+        self.on_change()
 
     def layout(self, columns):
         self.columns = columns
@@ -2027,7 +2196,7 @@ class RenameFilesTab(Tab):
         self.picker = FilePicker(self, self.load)
         self.top = [self.picker.row]
         self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_types=True, remember=True,
-                             hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx.  {date} = the file's date.")
+                             hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx.  {date} = the photo's or file's date.")
         self.preview_card("Green = will change.  Yellow = name already taken.  Select rows + Delete to remove them.",
                           ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
         self.tree.bind("<Delete>", self.drop_selected)
@@ -2043,6 +2212,7 @@ class RenameFilesTab(Tab):
             self.set_summary("")
             return
         r = self.rules.get()
+        date_from = self.rules.date_from()
         missing = 0
         for i, p in enumerate(self.items):
             old = os.path.basename(p)
@@ -2051,7 +2221,7 @@ class RenameFilesTab(Tab):
                 t.insert("", "end", iid="F::" + p, text="  " + old, values=(MISSING, os.path.dirname(p)),
                                  tags=tags_for(i, missing=True))
                 continue
-            new = rename_file(old, r, p)
+            new = rename_file(old, r, p, date_from)
             if new != old:
                 self.plan.append((p, os.path.join(os.path.dirname(p), new)))
             t.insert("", "end", iid="F::" + p, text="  " + old,
@@ -2269,7 +2439,7 @@ class CreateFoldersTab(Tab):
                     t.insert(node, "end", iid="F::" + p, text=old, values=(MISSING, ""),
                                      tags=tags_for(i, missing=True))
                     continue
-                new = rename_file(old, frules, p) if frules else old
+                new = rename_file(old, frules, p, self.app.files_tab.rules.date_from()) if frules else old
                 dst = os.path.join(self.dest_dir or os.path.dirname(p), fname, new)
                 self.plan.append((p, dst))
                 t.insert(node, "end", iid="F::" + p, text=old, values=(new if new != old else "", ""),

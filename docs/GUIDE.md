@@ -47,7 +47,10 @@ On macOS 14 or older you can instead right-click tidy in Applications, choose **
 - **Prefix and suffix:** add text to the start or end of every name. Suffixes go before the extension: `Barrel` + `_LOD0` = `Barrel_LOD0.fbx`.
 - **Find and replace:** change text anywhere in the name.
 - **Prefix by type:** a different prefix per file type, like `SM_ .fbx .obj, T_ .png .tga`. Files that already have it are skipped.
-- **`{date}`** in any box becomes the file's date, like `2026-03-14`.
+- **`{date}`** in any box becomes the file's date, like `2026-03-14`. **Date from** (shown in the Photography Workflow, or once a box has `{date}`) picks which date:
+  - **Date taken** (default): the day the photo was taken, read from the camera's info inside the file (JPG, HEIC, PNG, WebP, TIFF and most raw files like CR2, CR3, NEF, ARW, DNG). Files without it use their date modified.
+  - **Date modified:** when the file was last changed. Photos copied or downloaded from a phone or the cloud often all get the same date modified, so Date taken usually works better.
+  - **Today:** today's date for every file.
 - **Frame numbers** in image sequences stay at the end: `plate.1001.exr` + `_v001` = `plate_v001.1001.exr`.
 - **Live preview:** changes show in green before anything is touched.
 - **Name clash warning:** if a new name is already taken, the preview shows it in yellow with the real name it will get (like `Barrel (1).fbx`).
