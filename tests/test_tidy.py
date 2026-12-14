@@ -94,6 +94,16 @@ class _Quiet:
         pass
 
 
+def case_sensitive(folder):
+    """True if this folder's disk tells barrel.txt and BARREL.txt apart (Linux; Windows and Macs usually don't)."""
+    probe = os.path.join(folder, "case_probe.txt")
+    open(probe, "w").close()
+    try:
+        return not os.path.exists(os.path.join(folder, "CASE_PROBE.TXT"))
+    finally:
+        os.remove(probe)
+
+
 class ClashTests(unittest.TestCase):
     """The preview's clash warning must match what really happens on disk."""
 
@@ -137,6 +147,20 @@ class ClashTests(unittest.TestCase):
 
     def test_case_only_rename_is_not_a_clash(self):
         self.assertEqual(self.check(["rock.fbx"], [("rock.fbx", "Rock.fbx")]), {})
+
+    def test_case_only_rename_keeps_the_other_file(self):
+        """On a disk that tells capitals apart, img_1.jpg -> IMG_1.jpg must not replace a separate IMG_1.jpg."""
+        if not case_sensitive(self.dir):
+            self.skipTest("this disk doesn't tell capitals apart, so the two files can't both exist")
+        for name, text in (("img_1.jpg", "lower"), ("IMG_1.jpg", "upper")):
+            with open(os.path.join(self.dir, name), "w") as f:
+                f.write(text)
+        self.assertEqual(self.check([], [("img_1.jpg", "IMG_1.jpg")]), {"img_1.jpg": "IMG_1 (1).jpg"})
+        contents = {}
+        for name in os.listdir(self.dir):
+            with open(os.path.join(self.dir, name)) as f:
+                contents[name] = f.read()
+        self.assertEqual(contents, {"IMG_1.jpg": "upper", "IMG_1 (1).jpg": "lower"})
 
     def test_no_clash(self):
         self.assertEqual(self.check(["Rock.fbx"], [("Rock.fbx", "Rock_LOD0.fbx")]), {})
@@ -327,6 +351,30 @@ class UndoHelperTests(unittest.TestCase):
         finally:
             tidy.os.rename = real
         self.assertEqual(os.listdir(self.dir), ["barrel.fbx"])
+
+    def test_case_only_rename_works(self):
+        src, dst = os.path.join(self.dir, "barrel.fbx"), os.path.join(self.dir, "Barrel.fbx")
+        with open(src, "w") as f:
+            f.write("mesh")
+        self.assertTrue(tidy.is_case_only_rename(src, dst))
+        tidy.rename_case_only(src, dst)
+        self.assertEqual(os.listdir(self.dir), ["Barrel.fbx"])
+        with open(dst) as f:
+            self.assertEqual(f.read(), "mesh")
+
+    def test_case_only_rename_never_replaces_another_file(self):
+        if not case_sensitive(self.dir):
+            self.skipTest("this disk doesn't tell capitals apart, so the two files can't both exist")
+        src, dst = os.path.join(self.dir, "barrel.fbx"), os.path.join(self.dir, "Barrel.fbx")
+        for path, text in ((src, "lower"), (dst, "upper")):
+            with open(path, "w") as f:
+                f.write(text)
+        self.assertFalse(tidy.is_case_only_rename(src, dst))
+        with self.assertRaises(FileExistsError):
+            tidy.rename_case_only(src, dst)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["Barrel.fbx", "barrel.fbx"])
+        with open(dst) as f:
+            self.assertEqual(f.read(), "upper")
 
 
 class VersionTests(unittest.TestCase):
