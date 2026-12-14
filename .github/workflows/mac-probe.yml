@@ -1,25 +1,20 @@
-name: Mac freeze probe (temporary)
+name: Mac test build of the freeze fix (temporary)
 on:
   push:
     branches: [probe/mac-freeze-2]
 jobs:
-  probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        ref: [fix/mac-freeze-2]
-        try: [1]
-        script: [run.sh]
-
-
+  build:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - run: git fetch origin ${{ matrix.ref }} && git checkout FETCH_HEAD -- tidy.py
+        with:
+          ref: fix/mac-freeze-2
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install --quiet tkinterdnd2 certifi pillow pyobjc-framework-Quartz && brew install cliclick
-      - run: python -c "import tkinter;print(tkinter.Tcl().eval('info patchlevel'))"; sw_vers
-      - run: D=0.4 bash probe/${{ matrix.script }}
-        timeout-minutes: 10
+      - run: PYTHON=python bash tools/build_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tidy-mac-freeze-fix-test
+          path: dist/tidy.dmg
+          retention-days: 14
