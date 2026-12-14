@@ -1275,6 +1275,8 @@ def setup_theme(root):
     # the folder bar under a list: a rounded field-colored strip (same piece as buttons on a card)
     s.layout("FolderBar.TLabel", [("Round.btn_cd", {"sticky": "nsew", "children": [
         ("Label.padding", {"sticky": "nsew", "children": [("Label.label", {"sticky": "nsew"})]})]})])
+    # the header row over a list ("Current name", "New name"): the same rounded strip, as one bar
+    s.layout("HeadBar.TFrame", [("Round.btn_cd", {"sticky": "nsew"})])
     s.layout("Pill.TLabel", [("Round.pill", {"sticky": "nsew", "children": [
         ("Label.padding", {"sticky": "nsew", "children": [("Label.label", {"sticky": "nsew"})]})]})])
 
@@ -1396,6 +1398,13 @@ def set_theme(root, mode):
 
 
 def style_tree(tree):
+    head = getattr(tree, "head", None)
+    if head:  # the rounded header bar: labels in the bar's color, sized to the text size
+        font = (pick_font(), fs(9), "bold")
+        for lab in head.labels.values():
+            lab.configure(bg=C["field"], fg=C["muted"], font=font)
+        head.configure(height=tkfont.Font(font=font).metrics("linespace") + 14)
+        place_heads(tree)
     tree.tag_configure("changed", foreground=C["green"])
     tree.tag_configure("stripe", background=C["stripe"])
     tree.tag_configure("folder", font=(pick_font(), fs(10), "bold"))
@@ -1863,9 +1872,14 @@ class RuleBox:
 
 def make_tree(parent, columns, headings, widths):
     frame = ttk.Frame(parent, style="CardIn.TFrame")
-    tree = ttk.Treeview(frame, columns=columns, show="tree headings", selectmode="extended")
-    for col, text, w in zip(("#0",) + columns, headings, widths):
-        tree.heading(col, text=text, anchor="w")
+    # the column names sit in one rounded bar above the list (Treeview's own headings are square)
+    head = ttk.Frame(frame, style="HeadBar.TFrame")
+    head.pack(side="top", fill="x", pady=(0, 4))
+    head.labels = {col: tk.Label(head, text=text, anchor="w", padx=0, pady=0, bd=0)
+                   for col, text in zip(("#0",) + columns, headings)}
+    tree = ttk.Treeview(frame, columns=columns, show="tree", selectmode="extended")
+    tree.head = head
+    for col, w in zip(("#0",) + columns, widths):
         tree.column(col, width=w, stretch=(w > 80), anchor="w")
     style_tree(tree)
     parent.winfo_toplevel().trees.append(tree)  # so a light/dark switch can recolor it
@@ -1873,7 +1887,26 @@ def make_tree(parent, columns, headings, widths):
     tree.configure(yscrollcommand=sb.set)
     tree.pack(side="left", fill="both", expand=True)
     sb.pack(side="right", fill="y")
+    tree.bind("<Configure>", lambda _e: place_heads(tree), add="+")
     return frame, tree
+
+
+def place_heads(tree):
+    """Line the header bar's names up with the list's columns (only the columns that show)."""
+    head = getattr(tree, "head", None)
+    if not head:
+        return
+    shown = tree["displaycolumns"]
+    shown = list(tree["columns"]) if shown in ("#all", ("#all",)) else list(shown)
+    x = 0
+    for col, lab in head.labels.items():
+        if col != "#0" and col not in shown:
+            lab.place_forget()
+    for col in ["#0"] + shown:
+        w = int(tree.column(col, "width"))
+        pad = 12 if col == "#0" else 8  # the first name clears the bar's rounded corner
+        head.labels[col].place(x=x + pad, rely=0.5, anchor="w", width=max(10, w - pad - 4))
+        x += w
 
 
 def tags_for(i, changed=False, extra=(), missing=False):
@@ -2506,6 +2539,7 @@ class Tab(ttk.Frame):
         total = sum(self.col_widths[c] for c in cols)
         for c in cols:
             self.tree.column(c, width=max(40, int(width * self.col_widths[c] / total)), stretch=False)
+        place_heads(self.tree)
 
     def update_folder_bar(self):
         text, self._folder = folder_summary(self.folder_paths())
