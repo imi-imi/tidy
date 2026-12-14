@@ -810,9 +810,26 @@ def unique_path(path):
     return f"{stem} ({i}){ext}"
 
 
+def is_case_only_rename(src, dst):
+    """True if dst is src with only upper/lower case changed AND names the same item, so renaming is safe.
+    On a disk that tells capitals apart (Linux, some Mac and external drives) barrel.fbx and Barrel.fbx can be
+    two different files; then this is False and the new name counts as taken, like any other clash."""
+    if src.lower() != dst.lower():
+        return False
+    if src == dst or not os.path.lexists(dst):
+        return True
+    try:
+        return os.path.samefile(src, dst)
+    except OSError:
+        return False
+
+
 def rename_case_only(src, dst):
     """Rename when only upper/lower case changes (Barrel -> barrel). Windows needs a hop through a
-    temporary name for that; if the second step fails, the item gets its old name back."""
+    temporary name for that; if the second step fails, the item gets its old name back.
+    Never replaces a different file that already has the new name (on a disk that tells capitals apart)."""
+    if not is_case_only_rename(src, dst):
+        raise FileExistsError(f"something called {os.path.basename(dst)} is there already")
     tmp = unique_path(src + ".tmp_rename")
     os.rename(src, tmp)
     try:
@@ -934,7 +951,7 @@ def run_plan(plan, copying=False, stop=None, progress=None):
             progress(i, len(plan))
         try:
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            if src.lower() == dst.lower():
+            if is_case_only_rename(src, dst):
                 if copying or src == dst:
                     continue
                 rename_case_only(src, dst)
@@ -970,7 +987,7 @@ def find_clashes(plan, copying=False):
         return k in added or (k not in gone and os.path.exists(p))
 
     for src, dst in plan:
-        if src.lower() == dst.lower():  # same name, only the case changes: never a clash
+        if is_case_only_rename(src, dst):  # same item, only the case changes: never a clash
             final = dst
         else:
             final = dst
