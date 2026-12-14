@@ -807,3 +807,54 @@ class DuplicateTests(unittest.TestCase):
     def test_trash_refuses_a_missing_file(self):
         with self.assertRaises(OSError):
             tidy.move_to_trash(os.path.join(self.dir, "not-here.txt"))
+
+
+class WindowPlaceTests(unittest.TestCase):
+    """Where the window opens: the way it was left, but always fully on a screen that's connected now."""
+    SCREEN = [(0, 0, 1920, 1040)]  # a 1080p screen without its taskbar
+    TWO = [(0, 0, 1920, 1040), (1920, 0, 1280, 984)]
+
+    def test_first_launch_is_the_default_size_centred(self):
+        w, h, x, y = tidy.place_window(None, self.SCREEN)
+        self.assertEqual((w, h), tidy.WINDOW_DEFAULT)
+        self.assertEqual(x, (1920 - w) // 2)
+
+    def test_default_is_smaller_than_before(self):
+        self.assertLess(tidy.WINDOW_DEFAULT[1], 940)
+        self.assertGreaterEqual(tidy.WINDOW_DEFAULT[0], tidy.WINDOW_MIN[0])
+        self.assertGreaterEqual(tidy.WINDOW_DEFAULT[1], tidy.WINDOW_MIN[1])
+
+    def test_opens_where_it_was_left(self):
+        saved = {"w": 1300, "h": 800, "x": 200, "y": 90}
+        self.assertEqual(tidy.place_window(saved, self.SCREEN), (1300, 800, 200, 90))
+
+    def test_stays_on_the_second_screen(self):
+        saved = {"w": 1000, "h": 760, "x": 2100, "y": 50}
+        self.assertEqual(tidy.place_window(saved, self.TWO), (1000, 760, 2100, 50))
+
+    def test_screen_unplugged_brings_it_back_to_the_main_screen(self):
+        saved = {"w": 1000, "h": 760, "x": 2100, "y": 50}
+        w, h, x, y = tidy.place_window(saved, self.SCREEN)
+        self.assertEqual((w, h), (1000, 760))
+        self.assertTrue(0 <= x and x + w <= 1920 and 0 <= y and y + h + 40 <= 1040)
+
+    def test_partly_off_screen_slides_back(self):
+        w, h, x, y = tidy.place_window({"w": 1000, "h": 760, "x": 1500, "y": 600}, self.SCREEN)
+        self.assertEqual((w, h, x, y), (1000, 760, 920, 240))
+
+    def test_bigger_than_the_screen_shrinks_to_fit(self):
+        # e.g. saved on a big monitor, now on a laptop where Windows' 125% scale leaves 1536x824
+        w, h, x, y = tidy.place_window({"w": 1900, "h": 1000, "x": 0, "y": 0}, [(0, 0, 1536, 824)])
+        self.assertEqual((w, h, x, y), (1536, 784, 0, 0))
+
+    def test_never_smaller_than_the_minimum(self):
+        w, h, _x, _y = tidy.place_window({"w": 300, "h": 200, "x": 10, "y": 10}, self.SCREEN)
+        self.assertEqual((w, h), tidy.WINDOW_MIN)
+
+    def test_broken_or_old_settings_use_the_default(self):
+        for saved in ({}, {"w": "big"}, "1000x700", [1, 2], {"w": 1000, "h": 700}):
+            self.assertEqual(tidy.place_window(saved, self.SCREEN)[:2], tidy.WINDOW_DEFAULT)
+
+    def test_left_of_the_main_screen(self):
+        two = [(0, 0, 1920, 1040), (-1280, 100, 1280, 984)]
+        self.assertEqual(tidy.place_window({"w": 1000, "h": 760, "x": -1200, "y": 150}, two), (1000, 760, -1200, 150))
