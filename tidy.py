@@ -1899,9 +1899,9 @@ def _all_iids(tree, parent=""):
 
 class Dialog(tk.Toplevel):
     """A small window that holds tidy until it closes (Save preset, Choose your Workflow, About).
-    Mac fixes: the dialog is made the active window once it's on screen, so typing and Return/Esc reach it,
-    and the hold on the main window is always let go before the dialog closes (closing a Mac dialog
-    that still holds it can leave tidy ignoring every click)."""
+    Mac fixes: the hold on the main window is always let go before the dialog closes (closing a Mac dialog
+    that still holds it can leave tidy ignoring every click), and a click on tidy while a dialog waits
+    brings the dialog back in front instead of leaving it hidden (see App._click_anywhere)."""
 
     def hold(self):
         """Call last in __init__, once the dialog is laid out and placed."""
@@ -1910,14 +1910,12 @@ class Dialog(tk.Toplevel):
             self.grab_set()
         except tk.TclError:  # not on screen yet (a Mac can take a moment): try again shortly
             self.after(50, lambda: self.winfo_exists() and self.hold())
-            return
-        if IS_MAC:
-            self.after(50, self.to_front)
 
     def to_front(self):
+        """Bring the dialog back in front, with the typing going where it was (e.g. the name box)."""
         if self.winfo_exists():
             self.lift()
-            self.focus_force()
+            (self.focus_lastfor() or self).focus_force()
 
     def destroy(self):
         try:
