@@ -14,9 +14,9 @@ jobs:
         with: {python-version: "3.12"}
       - name: Before (main)
         run: |
-          python .github/probe/resize_probe.py base
-          python .github/probe/resize_probe.py base
+          python .github/probe/resize_probe2.py base
+          python .github/probe/resize_probe2.py base
       - name: After (this branch)
         run: |
-          python .github/probe/resize_probe.py .
-          python .github/probe/resize_probe.py .
+          python .github/probe/resize_probe2.py .
+          python .github/probe/resize_probe2.py .
