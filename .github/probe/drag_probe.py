@@ -27,6 +27,9 @@ def settle(w, h):
     app.update()
 
 def page_fits():
+    body = getattr(app, "body", None)
+    if body is not None and (body.winfo_width(), body.winfo_height()) != (app.winfo_width(), app.winfo_height()):
+        return False
     pg = app.shown_page() if hasattr(app, "shown_page") else None
     if pg is None:
         return True

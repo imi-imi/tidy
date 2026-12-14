@@ -3213,7 +3213,7 @@ def update_settings(settings, change):
 
 
 # ---------------------------------------------------------------- main window
-RESIZE_SETTLE_MS = 120  # how long the window edge has to rest before the page re-lays itself out
+RESIZE_SETTLE_MS = 120  # how long the window edge has to rest before tidy lays itself out at the new size
 
 
 class App(tk.Tk):
@@ -3238,8 +3238,15 @@ class App(tk.Tk):
         if self.layout_mode not in LAYOUTS:
             self.layout_mode = DEFAULT_LAYOUT
 
+        # Everything sits on one panel that holds still while you drag the window edge and fills the new
+        # size once you pause (see on_window_resize). Laying the whole window out again on every step
+        # of the drag is what made resizing lag on Windows.
+        self.body = ttk.Frame(self)
+        self._fit_job = None
+        self.bind("<Configure>", self.on_window_resize, add="+")
+
         head = ttk.Frame(self, padding=(22, 16, 22, 6))
-        head.pack(fill="x")
+        head.pack(in_=self.body, fill="x")
         ttk.Label(head, image=self.logo_imgs["40"]).pack(side="left", padx=(0, 10))
         name = ttk.Frame(head)
         name.pack(side="left")
@@ -3262,7 +3269,7 @@ class App(tk.Tk):
         self.mark_view()
 
         bar = ttk.Frame(self, padding=(22, 8, 22, 12))
-        bar.pack(side="bottom", fill="x")
+        bar.pack(in_=self.body, side="bottom", fill="x")
         self.status = ttk.Label(bar, text="Ready", style="Muted.TLabel")
         self.status.pack(side="left")
         self.undo_btn = ttk.Button(bar, text="↶  Undo Last Action", command=self.undo, state="disabled")
@@ -3284,14 +3291,13 @@ class App(tk.Tk):
 
         # Tabs: every page is built once. Switching just puts the finished page on screen, so nothing is rebuilt.
         tabbar = self.tabbar = ttk.Frame(self, padding=(16, 0, 16, 0))
-        tabbar.pack(fill="x")
+        tabbar.pack(in_=self.body, fill="x")
         # Only the page you see is on screen; the others are taken off and catch up on the window size
         # when you open them. On Windows every page on screen, even one covered by another, costs time
         # on each step of dragging the window edge, so keeping all five there made resizing laggy.
         stack = self.stack = ttk.Frame(self)
-        stack.pack(fill="both", expand=True, padx=16)
-        self._fit_job = None
-        stack.bind("<Configure>", self.on_stack_resize)
+        stack.pack(in_=self.body, fill="both", expand=True, padx=16)
+        stack.bind("<Configure>", lambda _e: self.fit_page(self.shown_page()))
 
         self.files_tab = RenameFilesTab(stack, self)
         self.folders_tab = RenameFoldersTab(stack, self)
@@ -3537,20 +3543,20 @@ class App(tk.Tk):
     def shown_page(self):
         return self.home if getattr(self, "home_showing", True) else self.current_tab()
 
-    def on_stack_resize(self, _e=None):
-        """While you drag the window edge, the page holds still and fills the new size once you pause.
-        Laying out a whole page on every step of the drag is what made resizing lag on Windows."""
+    def on_window_resize(self, e):
+        """While you drag the window edge, everything holds still; it fills the new size once you pause."""
+        if e.widget is not self:  # a <Configure> on the window also fires for every widget inside it
+            return
         if self._fit_job:
             self.after_cancel(self._fit_job)
-        if not self.shown_page().place_info().get("width"):  # first time the window shows: fill it right away
-            self._fit_job = None
-            self.fit_page(self.shown_page())
-            return
-        self._fit_job = self.after(RESIZE_SETTLE_MS, self._fit_shown)
+        if not self.body.place_info().get("width"):  # the first time the window shows: fill it right away
+            self.fit_body()
+        else:
+            self._fit_job = self.after(RESIZE_SETTLE_MS, self.fit_body)
 
-    def _fit_shown(self):
+    def fit_body(self):
         self._fit_job = None
-        self.fit_page(self.shown_page())
+        self.body.place(x=0, y=0, width=self.winfo_width(), height=self.winfo_height())
 
     def fit_page(self, page):
         """Make a page fill the space under the tabs."""
