@@ -29,8 +29,8 @@ except ImportError:  # some Pythons come without tkinter; the logic tested here 
 import tidy  # noqa: E402
 
 
-def rules(pre="", suf="", find="", repl="", types=""):
-    return {"pre": pre, "suf": suf, "find": find, "repl": repl, "types": types}
+def rules(pre="", suf="", find="", repl="", types="", all="", num="", order=""):
+    return {"pre": pre, "suf": suf, "find": find, "repl": repl, "types": types, "all": all, "num": num, "order": order}
 
 
 class RenameTests(unittest.TestCase):
@@ -94,12 +94,6 @@ class _Quiet:
         pass
 
 
-class _FakeApp:
-    """Just enough of the window for App.execute to run without showing anything."""
-    undo_btn = status = _Quiet()
-    tabs = ()
-
-
 class ClashTests(unittest.TestCase):
     """The preview's clash warning must match what really happens on disk."""
 
@@ -120,9 +114,8 @@ class ClashTests(unittest.TestCase):
             open(p(f), "w").close()
         plan = [(p(a), p(b)) for a, b in moves]
         clashes = tidy.find_clashes(plan, copying)
-        app = _FakeApp()
-        tidy.App.execute(app, plan, copying)
-        actual = {src: dst for src, dst, _ in app.undo_log}
+        log, _errors, _stopped = tidy.run_plan(plan, copying)
+        actual = {src: dst for src, dst, _ in log}
         self.assertEqual({src: clashes.get(src, dst) for src, dst in plan}, actual)
         return {os.path.basename(k): os.path.relpath(v, self.dir).replace(os.sep, "/") for k, v in clashes.items()}
 
@@ -466,6 +459,96 @@ class DateTakenTests(unittest.TestCase):
         modified = tidy.time.strftime("%Y-%m-%d", tidy.time.localtime(1773489600))
         self.assertEqual(tidy.rename_file("clip.mov", rules(pre="{date}_"), p, "taken"), f"{modified}_clip.mov")
 
+class TypeDropdownTests(unittest.TestCase):
+    def test_ticks_round_trip_as_preset_text(self):
+        m = {".png": "T_", ".fbx": "SM_", ".obj": "SM_", ".sbsar": "M_"}
+        text = tidy.join_type_prefixes(m)
+        self.assertEqual(text, "SM_ .fbx .obj, T_ .png, M_ .sbsar")
+        self.assertEqual(tidy.parse_type_prefixes(text), m)
+
+    def test_typed_prefixes_are_kept(self):
+        m = tidy.parse_type_prefixes("SK_ .fbx, T_ .png")
+        self.assertEqual(tidy.join_type_prefixes(m), "T_ .png, SK_ .fbx")
+
+    def test_none_ticked_is_off(self):
+        self.assertEqual(tidy.join_type_prefixes({}), "")
+
+
+class RenameAllTests(unittest.TestCase):
+    """Rename all: every name becomes one base name plus a number."""
+    setUp, tearDown = DateTakenTests.setUp, DateTakenTests.tearDown
+    write, jpeg = DateTakenTests.write, DateTakenTests.jpeg
+
+    def test_base_name_and_number(self):
+        r = rules(all="BirthdayParty")
+        self.assertEqual(tidy.rename_file("IMG_4410.JPG", r, n=1, total=3), "BirthdayParty_001.JPG")
+        self.assertEqual(tidy.rename_file("random (2).jpeg", r, n=12, total=40), "BirthdayParty_012.jpeg")
+
+    def test_more_digits_for_many_files(self):
+        self.assertEqual(tidy.number_text(7, 1500, "_001"), "_0007")
+        self.assertEqual(tidy.number_text(7, 20, "_01"), "_07")
+        self.assertEqual(tidy.number_text(7, 20, "-001"), "-007")
+        self.assertEqual(tidy.number_text(7, 20, " 001"), " 007")
+        self.assertEqual(tidy.number_text(7, 20, ""), "_007")  # empty = the first style
+
+    def test_prefix_suffix_and_date_still_apply(self):
+        r = rules(all="Party", pre="{date}_", suf="_edit")
+        self.assertEqual(tidy.apply_rename("DSC_1", r, "2026-03-14", n=2, total=9), "2026-03-14_Party_002_edit")
+        types = rules(all="Crate", types="SM_ .fbx, T_ .png")
+        self.assertEqual(tidy.rename_file("old.fbx", types, n=1, total=2), "SM_Crate_001.fbx")
+
+    def test_find_replace_is_not_used(self):
+        r = rules(all="Party", find="Party", repl="X")
+        self.assertEqual(tidy.rename_file("a.jpg", r, n=1, total=1), "Party_001.jpg")
+
+    def test_blank_base_name_changes_nothing(self):
+        self.assertEqual(tidy.rename_file("a.jpg", rules(all="   "), n=1, total=1), "a.jpg")
+
+    def test_numbers_in_name_order(self):
+        paths = [self.write(n, b"x") for n in ("IMG_10.jpg", "IMG_2.jpg", "img_1.jpg")]
+        order, nums = tidy.numbering(paths, rules(all="P"))
+        self.assertEqual([os.path.basename(p) for p in order], ["img_1.jpg", "IMG_2.jpg", "IMG_10.jpg"])
+        self.assertEqual(nums[order[2]], (3, 3, False))
+
+    def test_numbers_oldest_first(self):
+        late = self.jpeg("A.jpg", exif_block(taken="2024:07:21 20:00:00"))
+        early = self.jpeg("B.jpg", exif_block(taken="2024:07:21 09:15:00"))
+        no_exif = self.write("C.png", b"x", stamp=1000000000)  # 2001: date modified, so it comes first
+        order, nums = tidy.numbering([late, early, no_exif], rules(all="P", order="taken"))
+        self.assertEqual(order, [no_exif, early, late])
+        self.assertEqual(nums[late], (3, 3, False))
+
+    def test_image_sequence_shares_one_number(self):
+        paths = [self.write(n, b"x") for n in ("plate.1001.exr", "plate.1002.exr", "ref.jpg")]
+        order, nums = tidy.numbering(paths, rules(all="Shot"))
+        self.assertEqual(sorted(nums.values()), [(1, 2, True), (1, 2, True), (2, 2, False)])
+        self.assertEqual(tidy.rename_file("plate.1002.exr", rules(all="Shot"), n=1, total=2), "Shot_001.1002.exr")
+
+    def test_missing_files_get_no_number(self):
+        here = self.write("a.jpg", b"x")
+        order, nums = tidy.numbering([here, os.path.join(self.dir, "gone.jpg")], rules(all="P"))
+        self.assertEqual(nums, {here: (1, 1, False)})
+
+    def test_lone_name_ending_in_dot_number_is_not_a_frame(self):
+        p = self.write("WhatsApp Image 2025-06-14 at 17.12.03.jpeg", b"x")
+        _order, nums = tidy.numbering([p], rules(all="Party"))
+        self.assertEqual(tidy.rename_file(os.path.basename(p), rules(all="Party"), p, "taken", *nums[p]),
+                         "Party_001.jpeg")
+
+    def test_off_without_a_base_name(self):
+        paths = ["b", "a"]
+        self.assertEqual(tidy.numbering(paths, rules()), (["b", "a"], {}))
+
+    def test_numbered_names_never_clash(self):
+        paths = [self.write(n, b"x") for n in ("x.jpg", "y.jpg", "z.jpg")]
+        r = rules(all="Party")
+        order, nums = tidy.numbering(paths, r)
+        plan = [(p, os.path.join(self.dir, tidy.rename_file(os.path.basename(p), r, p, "taken", *nums[p])))
+                for p in order]
+        self.assertEqual(tidy.find_clashes(plan), {})
+        self.assertEqual(len({d for _s, d in plan}), 3)
+
+
 class WorkflowTests(unittest.TestCase):
     def test_workflows_are_well_formed(self):
         ids = [w["id"] for w in tidy.WORKFLOWS]
@@ -807,6 +890,91 @@ class DuplicateTests(unittest.TestCase):
     def test_trash_refuses_a_missing_file(self):
         with self.assertRaises(OSError):
             tidy.move_to_trash(os.path.join(self.dir, "not-here.txt"))
+
+
+class SafeCancelTests(unittest.TestCase):
+    """Cancel stops between files (or inside a big copy) and never leaves anything half done."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def make(self, name, size=1):
+        p = os.path.join(self.dir, name)
+        with open(p, "wb") as f:
+            f.write(os.urandom(size))
+        return p
+
+    def test_stops_between_files(self):
+        srcs = [self.make(f"f{i}.txt") for i in range(5)]
+        plan = [(s, s.replace(".txt", "_new.txt")) for s in srcs]
+        calls = []
+        log, errors, stopped = tidy.run_plan(plan, stop=lambda: len(calls) >= 2,
+                                             progress=lambda d, t: calls.append(d))
+        self.assertTrue(stopped)
+        self.assertEqual(len(log), 2)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["f0_new.txt", "f1_new.txt", "f2.txt", "f3.txt", "f4.txt"])
+
+    def test_finishes_without_stop(self):
+        src = self.make("a.txt")
+        log, errors, stopped = tidy.run_plan([(src, os.path.join(self.dir, "b.txt"))])
+        self.assertEqual((len(log), errors, stopped), (1, [], False))
+
+    def test_cancelled_big_copy_leaves_no_half_file(self):
+        src = self.make("big.bin", tidy.COPY_CHUNK * 2 + 10)
+        dst = os.path.join(self.dir, "out", "big.bin")
+        reads = []
+
+        def stop():
+            reads.append(1)
+            return len(reads) > 2  # partway through the copy
+        log, errors, stopped = tidy.run_plan([(src, dst)], copying=True, stop=stop)
+        self.assertTrue(stopped)
+        self.assertEqual(log, [])
+        self.assertFalse(os.path.exists(dst))
+        self.assertTrue(os.path.exists(src))
+
+    def test_big_copy_matches(self):
+        src = self.make("big.bin", tidy.COPY_CHUNK + 5)
+        dst = os.path.join(self.dir, "copy.bin")
+        tidy.copy_file(src, dst, stop=lambda: False)
+        with open(src, "rb") as a, open(dst, "rb") as b:
+            self.assertEqual(a.read(), b.read())
+
+    def test_copy_never_overwrites(self):
+        src = self.make("big.bin", tidy.COPY_CHUNK + 5)
+        dst = self.make("there.bin", 3)
+        with self.assertRaises(FileExistsError):
+            tidy.copy_file(src, dst, stop=lambda: False)
+        self.assertEqual(os.path.getsize(dst), 3)
+
+    def test_big_job_warning(self):
+        self.assertFalse(tidy.is_big_job(10, 1000))
+        self.assertTrue(tidy.is_big_job(10, 3 * 1024 ** 3))
+        self.assertTrue(tidy.is_big_job(1200, 0))
+        self.assertEqual(tidy.job_stats(1200, 512 * 1024 ** 2), [("1,200", "files"), ("0.50 GB", "in total")])
+        self.assertEqual(tidy.job_stats(1500, 0, "folders"), [("1,500", "folders")])
+
+    def test_scan_size_counts_only_files_to_read(self):
+        a, b, c = self.make("a", 10), self.make("b", 10), self.make("c", 7)
+        todo = tidy.same_size_groups([a, b, c])
+        self.assertEqual(tidy.scan_size(todo), (2, 20))
+
+    def test_stop_inside_one_big_file(self):
+        data = os.urandom(tidy.HEAD + (3 << 20))
+        paths = []
+        for n in ("x.bin", "y.bin"):
+            paths.append(os.path.join(self.dir, n))
+            with open(paths[-1], "wb") as f:
+                f.write(data)
+        checks = []
+
+        def stop():
+            checks.append(1)
+            return len(checks) > 6  # past the 64 KB pass, partway through a full read
+        self.assertEqual(tidy.read_duplicates(tidy.same_size_groups(paths), stop=stop), [])
 
 
 class WindowPlaceTests(unittest.TestCase):

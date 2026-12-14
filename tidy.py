@@ -487,7 +487,13 @@ def get_workflow(wid):
 
 
 # ---------------------------------------------------------------- rename logic
-RULE_KEYS = ("pre", "suf", "find", "repl", "types")
+RULE_KEYS = ("pre", "suf", "find", "repl", "types", "all", "num", "order")
+# "Rename all": every name becomes the typed base name plus a number, like BirthdayParty_001.
+# How the number looks ("" = the first one); the label shows it after the base name.
+NUMBER_STYLES = ("_001", "_01", "-001", " 001")
+# Which file gets 1, 2, 3...  ("" = the first one)
+FIND_HEADING = "Find & replace"
+NUMBER_ORDERS = (("name", "Name order (A to Z)"), ("taken", "Oldest first (date taken)"))
 DATE_TOKEN = "{date}"  # typed into a box, becomes the file's date, like 2026-03-14
 
 
@@ -505,6 +511,28 @@ def parse_type_prefixes(text):
     return out
 
 
+# Prefix by type's dropdown (3D Art): each prefix and the file types you can tick for it
+TYPE_PREFIX_CHOICES = (
+    ("SM_", "Meshes", (".fbx", ".obj", ".blend", ".ma", ".mb", ".max", ".gltf", ".glb", ".usd", ".abc")),
+    ("T_", "Textures", (".png", ".tga", ".exr", ".tif", ".jpg", ".psd")),
+    ("M_", "Materials", (".mat", ".sbsar")),
+)
+
+
+def join_type_prefixes(mapping):
+    """{'.fbx': 'SM_', '.png': 'T_'} -> 'SM_ .fbx, T_ .png' (the text kept in presets), prefixes in menu order."""
+    order = [p for p, _w, _e in TYPE_PREFIX_CHOICES]
+    groups = {}
+    for ext, p in mapping.items():
+        groups.setdefault(p, []).append(ext)
+    known = {e: i for _p, _w, exts in TYPE_PREFIX_CHOICES for i, e in enumerate(exts)}
+    out = []
+    for p in sorted(groups, key=lambda p: (order.index(p) if p in order else len(order), p)):
+        exts = sorted(groups[p], key=lambda e: (known.get(e, 99), e))
+        out.append(p + " " + " ".join(exts))
+    return ", ".join(out)
+
+
 def file_date(path):
     """The file's last-modified date as 2026-03-14 (cameras and recorders set it when the file is made)."""
     try:
@@ -517,12 +545,13 @@ def file_date(path):
 DATE_SOURCES = (("taken", "Date taken"), ("modified", "Date modified"), ("created", "Date created"), ("today", "Today"))
 DEFAULT_DATE_SOURCE = "taken"
 DATE_HINT = "No camera date? Uses date modified"
-EXIF_DATE_RE = re.compile(rb"((?:19|20)\d\d):(0[1-9]|1[0-2]):(0[1-9]|[12]\d|3[01]) [0-2]\d:[0-5]\d:[0-5]\d")
+EXIF_DATE_RE = re.compile(rb"((?:19|20)\d\d):(0[1-9]|1[0-2]):(0[1-9]|[12]\d|3[01])( [0-2]\d:[0-5]\d:[0-5]\d)")
 _taken_cache = {}
 
 
 def _tiff_date(f, base):
-    """Date taken from a TIFF/Exif block that starts at `base` in the open file f, as 2026-03-14 (or None).
+    """Date and time taken from a TIFF/Exif block that starts at `base` in the open file f,
+    as 2026-03-14 18:05:09 (or None).
     Looks for DateTimeOriginal (then DateTimeDigitized) in the Exif folder of tags and the first folder."""
     def read(off, n):
         f.seek(base + off)
@@ -549,7 +578,7 @@ def _tiff_date(f, base):
         if typ != 2 or not 19 <= n <= 64:
             return None
         m = EXIF_DATE_RE.match(read(struct.unpack(order + "I", val)[0], n))
-        return f"{m.group(1).decode()}-{m.group(2).decode()}-{m.group(3).decode()}" if m else None
+        return f"{m.group(1).decode()}-{m.group(2).decode()}-{m.group(3).decode()}{m.group(4).decode()}" if m else None
 
     ifd0 = tags(struct.unpack(order + "I", read(4, 4))[0])
     folders = [ifd0]
@@ -603,7 +632,13 @@ def _read_date_taken(path):
 
 
 def date_taken(path):
-    """When the photo was taken, from its Exif data, as 2026-03-14. None if the file doesn't say.
+    """The day the photo was taken, from its Exif data, as 2026-03-14. None if the file doesn't say."""
+    t = time_taken(path)
+    return t[:10] if t else None
+
+
+def time_taken(path):
+    """When the photo was taken, from its Exif data, as 2026-03-14 18:05:09. None if the file doesn't say.
     Remembered per file, so the preview doesn't read every photo again on each keypress."""
     try:
         st = os.stat(path)
@@ -648,15 +683,52 @@ def missing_date_taken(paths, r, date_from):
     return sum(1 for p in paths if os.path.isfile(p) and not date_taken(p))
 
 
-def apply_rename(stem, r, date=None, ext=""):
-    """r = dict(pre, suf, find, repl, types). Find/replace first, then the prefix for the file type,
-    then add prefix/suffix. {date} becomes `date` (today if none is given)."""
+def number_text(n, total, style=""):
+    """The number Rename all adds: 7 of 120 with "_001" is _007. More digits if there are more files."""
+    style = style if style in NUMBER_STYLES else NUMBER_STYLES[0]
+    sep = style.rstrip("0123456789")
+    width = max(len(style) - len(sep), len(str(total)))
+    return f"{sep}{n:0{width}d}"
+
+
+def _natural(name):
+    """Sort key that puts IMG_2 before IMG_10."""
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.split(r"(\d+)", name.lower())]
+
+
+def number_order(paths, r):
+    """The paths in the order Rename all numbers them: by name (IMG_2 before IMG_10),
+    or oldest first by date taken (date modified for files without one)."""
+    if r.get("order") == "taken":
+        def when(p):
+            t = time_taken(p) if os.path.isfile(p) else None
+            if not t:
+                try:
+                    t = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(p)))
+                except (OSError, ValueError):
+                    t = "9999"
+            return (t, _natural(os.path.basename(p)))
+        return sorted(paths, key=when)
+    return sorted(paths, key=lambda p: (_natural(os.path.basename(p)), p.lower()))
+
+
+def renames_all(r):
+    return bool((r or {}).get("all", "").strip())
+
+
+def apply_rename(stem, r, date=None, ext="", n=None, total=1):
+    """r = dict(pre, suf, find, repl, types, all, num, order).
+    Rename all (a base name in "all") replaces the whole name with it plus number n (Find/replace is
+    then not used); otherwise Find/replace runs first. Then the prefix for the file type, then add
+    prefix/suffix. {date} becomes `date` (today if none is given)."""
     date = date or time.strftime("%Y-%m-%d")
 
     def fill(text):
         return (text or "").replace(DATE_TOKEN, date)
 
-    if r.get("find"):
+    if renames_all(r):
+        stem = fill(r["all"].strip()) + (number_text(n, total, r.get("num", "")) if n else "")
+    elif r.get("find"):
         stem = re.sub(re.escape(r["find"]), lambda _m: fill(r.get("repl", "")), stem, flags=re.IGNORECASE)
     type_pre = parse_type_prefixes(r.get("types", "")).get(ext.lower()) if ext else None
     if type_pre and not stem.lower().startswith(type_pre.lower()):
@@ -686,18 +758,42 @@ def safe_name(name, fallback):
 FRAME_RE = re.compile(r"^(.+?)(\.\d+)$")  # image sequences: Barrel.0001.exr, shot_plate.1001.exr
 
 
-def rename_file(filename, r, path=None, date_from=DEFAULT_DATE_SOURCE):
+def rename_file(filename, r, path=None, date_from=DEFAULT_DATE_SOURCE, n=None, total=1, keep_frame=True):
     """path (optional) is where the file is now, so {date} can use the file's own date
     (date_from: "taken", "modified", "created" or "today", see DATE_SOURCES).
+    n of total: this file's number for Rename all (keep_frame False: it's not part of an image sequence).
     A frame number before the extension stays at the end: plate.1001.exr + _v001 = plate_v001.1001.exr"""
     stem, ext = os.path.splitext(filename)
-    m = FRAME_RE.match(stem)
+    m = FRAME_RE.match(stem) if keep_frame else None
     base, frame = (m.group(1), m.group(2)) if m else (stem, "")
     date = date_for(path, date_from) if path and any(DATE_TOKEN in (v or "") for v in r.values()) else None
-    new = (apply_rename(base, r, date, ext) or base) + frame
+    new = (apply_rename(base, r, date, ext, n, total) or base) + frame
     if new == stem:
         return filename
     return safe_name(new + ext, filename)
+
+
+def numbering(paths, r):
+    """For Rename all: (paths in numbering order, {path: (n, total, keep_frame)}). Only items that exist
+    get a number. The frames of one image sequence (plate.1001.exr, plate.1002.exr) share one number and
+    keep their frame numbers; a lone file whose name just ends in .03 (like "at 17.12.03.jpeg") doesn't."""
+    if not renames_all(r):
+        return list(paths), {}
+    ordered = number_order(paths, r)
+    keys, key_of, size = {}, {}, {}
+    for p in ordered:
+        if not os.path.exists(p):
+            continue
+        k = p
+        if os.path.isfile(p):
+            stem, ext = os.path.splitext(os.path.basename(p))
+            m = FRAME_RE.match(stem)
+            if m:
+                k = (os.path.normcase(os.path.dirname(p)), m.group(1).lower(), ext.lower())
+        key_of[p] = k
+        size[k] = size.get(k, 0) + 1
+        keys.setdefault(k, len(keys) + 1)
+    return ordered, {p: (keys[k], len(keys), size[k] > 1) for p, k in key_of.items()}
 
 
 def safe_folder_name(name):
@@ -732,6 +828,134 @@ def move_back(dst, src):
     if os.path.lexists(src):
         raise FileExistsError(f"something called {os.path.basename(src)} is there now")
     shutil.move(dst, src)
+
+
+# ---- long jobs: a warning before big ones, and a Cancel that only ever stops between files
+BIG_JOB_FILES = 1000              # warn before a job with this many files or more...
+BIG_JOB_BYTES = 2 * 1024 ** 3     # ...or this much data (2 GB)
+COPY_CHUNK = 8 * 1024 * 1024      # big copies go in 8 MB steps, so Cancel works in the middle of a huge file
+
+
+class Cancelled(Exception):
+    """Cancel was pressed. Whatever was in progress was put back, so nothing is left half done."""
+
+
+def gigabytes(n):
+    gb = n / 1024 ** 3
+    return f"{gb:.1f} GB" if gb >= 1 else f"{gb:.2f} GB"
+
+
+def job_size(paths):
+    """(how many, total bytes) for a list of files. Folders count as one each and aren't opened up."""
+    total = 0
+    for p in paths:
+        try:
+            if os.path.isfile(p):
+                total += os.path.getsize(p)
+        except OSError:
+            pass
+    return len(paths), total
+
+
+def is_big_job(count, size):
+    return count >= BIG_JOB_FILES or size >= BIG_JOB_BYTES
+
+
+def job_stats(count, size, word="files"):
+    """The big numbers on a big-job prompt: how many, and how many gigabytes."""
+    stats = [(f"{count:,}", word)]
+    if size:
+        stats.append((gigabytes(size), "in total"))
+    return stats
+
+
+def big_job_prompt(app, title, count, size, word, go_text, extra=""):
+    note = ("This may take a while. You can press Cancel at the bottom any time: tidy stops between files, "
+            "so nothing is left half done.")
+    return ask_prompt(app, "⚠  Big job", title, job_stats(count, size, word), (extra + "\n\n" if extra else "") + note,
+                      (("Not now", False), (go_text, True)), cancel_value=False)
+
+
+def copy_file(src, dst, stop=None):
+    """shutil.copy2 that can be cancelled partway through a big file. If stop() turns True, the unfinished copy
+    is deleted and Cancelled is raised, so there's never a half-written file. dst must not exist yet."""
+    if not stop or os.path.getsize(src) <= COPY_CHUNK:
+        shutil.copy2(src, dst)
+        return
+    out = open(dst, "xb")  # "x": never write over something already there
+    try:
+        with out, open(src, "rb") as f:
+            while True:
+                if stop():
+                    raise Cancelled
+                chunk = f.read(COPY_CHUNK)
+                if not chunk:
+                    break
+                out.write(chunk)
+        shutil.copystat(src, dst)
+    except BaseException:
+        try:
+            os.remove(dst)
+        except OSError:
+            pass
+        raise
+
+
+def move_file(src, dst, stop=None):
+    """shutil.move, but a move to another drive (a copy, then removing the original) can be cancelled too.
+    Either the file ends up at dst, or it stays where it was: never both, never half."""
+    if os.path.isdir(src) or not stop:
+        shutil.move(src, dst)
+        return
+    try:
+        os.rename(src, dst)  # same drive: instant
+        return
+    except OSError:
+        if os.path.lexists(dst) or not os.path.exists(src):
+            raise
+    copy_file(src, dst, stop)
+    try:
+        os.remove(src)
+    except OSError:
+        os.remove(dst)  # couldn't remove the original (open in another app?): keep just the original
+        raise
+
+
+def run_plan(plan, copying=False, stop=None, progress=None):
+    """Do (src, dst) moves/renames/copies one at a time. stop() is checked between files (and inside big
+    copies), so a cancelled run never leaves a file half done. progress(done, total) is called as it goes.
+    Returns (log, errors, stopped); log holds (src, dst, was_copy) for what really happened, for Undo."""
+    log, errors, stopped = [], [], False
+    for i, (src, dst) in enumerate(plan):
+        if stop and stop():
+            stopped = True
+            break
+        if progress:
+            progress(i, len(plan))
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if src.lower() == dst.lower():
+                if copying or src == dst:
+                    continue
+                rename_case_only(src, dst)
+            else:
+                dst = unique_path(dst)
+                if copying:
+                    if os.path.isdir(src):
+                        shutil.copytree(src, dst)
+                    else:
+                        copy_file(src, dst, stop)
+                else:
+                    move_file(src, dst, stop)
+            log.append((src, dst, copying))
+        except Cancelled:
+            stopped = True
+            break
+        except Exception as e:
+            errors.append(f"{os.path.basename(src)}: {e}")
+    if progress:
+        progress(len(log), len(plan))
+    return log, errors, stopped
 
 
 def find_clashes(plan, copying=False):
@@ -840,11 +1064,13 @@ def keeper_order(path):
     return (looks_like_copy(path), mtime, len(os.path.basename(path)), path.lower())
 
 
-def _digest(path, limit=None):
+def _digest(path, limit=None, stop=None):
     h = hashlib.blake2b(digest_size=20)
     left = limit
     with open(path, "rb") as f:
         while left is None or left > 0:
+            if stop and stop():  # also checked inside one big file, so Stop scan answers right away
+                raise Cancelled
             chunk = f.read(1 << 20 if left is None else min(1 << 20, left))
             if not chunk:
                 break
@@ -859,6 +1085,12 @@ def find_duplicates(paths, progress=None, stop=None):
     first in each group. Cheap checks go first: only files of the same size are read, and only the first 64 KB
     until that matches too. Empty files are left out (they all match each other but aren't real copies).
     progress(done, total) is called now and then; stop() returning True ends the scan early (returns [])."""
+    return read_duplicates(same_size_groups(paths), progress, stop)
+
+
+def same_size_groups(paths):
+    """The cheap first pass (no file is opened): [(size, [paths])] for sizes that more than one file has.
+    Only these files need reading, so this is what the "big scan" warning counts."""
     by_size, seen = {}, set()
     for p in paths:
         try:
@@ -872,36 +1104,47 @@ def find_duplicates(paths, progress=None, stop=None):
             continue
         seen.add(ident)
         by_size.setdefault(st.st_size, []).append(p)
-    todo = [(size, group) for size, group in by_size.items() if len(group) > 1]
+    return [(size, group) for size, group in by_size.items() if len(group) > 1]
+
+
+def scan_size(todo):
+    """(files, bytes) the scan may have to read: every file that shares its size with another."""
+    return sum(len(g) for _s, g in todo), sum(size * len(g) for size, g in todo)
+
+
+def read_duplicates(todo, progress=None, stop=None):
     total, done = sum(len(g) for _s, g in todo), 0
     out = []
-    for size, group in todo:
-        by_head = {}
-        for p in group:
-            if stop and stop():
-                return []
-            try:
-                by_head.setdefault(_digest(p, HEAD), []).append(p)
-            except OSError:
-                pass
-            done += 1
-            if progress:
-                progress(done, total)
-        for same in (g for g in by_head.values() if len(g) > 1):
-            if size <= HEAD:  # the first 64 KB was the whole file
-                by_full = {"": same}
-            else:
-                by_full = {}
-                for p in same:
-                    if stop and stop():
-                        return []
-                    try:
-                        by_full.setdefault(_digest(p), []).append(p)
-                    except OSError:
-                        pass
-            for key, g in by_full.items():
-                if len(g) > 1:
-                    out.append((f"{size}:{key or _digest(g[0])}", sorted(g, key=keeper_order)))
+    try:
+        for size, group in todo:
+            by_head = {}
+            for p in group:
+                if stop and stop():
+                    return []
+                try:
+                    by_head.setdefault(_digest(p, HEAD), []).append(p)
+                except OSError:
+                    pass
+                done += 1
+                if progress:
+                    progress(done, total)
+            for same in (g for g in by_head.values() if len(g) > 1):
+                if size <= HEAD:  # the first 64 KB was the whole file
+                    by_full = {"": same}
+                else:
+                    by_full = {}
+                    for p in same:
+                        try:
+                            by_full.setdefault(_digest(p, stop=stop), []).append(p)
+                        except OSError:
+                            pass
+                for key, g in by_full.items():
+                    if len(g) > 1:
+                        out.append((f"{size}:{key or _digest(g[0])}", sorted(g, key=keeper_order)))
+    except Cancelled:
+        return []
+    if stop and stop():
+        return []
     out.sort(key=lambda kg: os.path.basename(kg[1][0]).lower())
     return out
 
@@ -1256,6 +1499,7 @@ def setup_theme(root):
     el("Round.tab", "tab_n", [("selected", "tab_s"), ("active", "tab_h")], border=9)
     s.layout("TButton", button_layout("Round.btn_bg"))
     s.layout("Card.TButton", button_layout("Round.btn_cd"))
+    s.layout("Small.TButton", button_layout("Round.btn_cd"))
     s.layout("Accent.TButton", button_layout("Round.acc_bg"))
     s.layout("CardAccent.TButton", button_layout("Round.acc_cd"))
     s.layout("Ghost.TButton", button_layout("Round.ghost"))
@@ -1320,6 +1564,9 @@ def set_theme(root, mode):
     s.configure("Card.TLabel", background=C["card"], foreground=C["text"])
     s.configure("CardTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, pt(11), "bold"))
     s.configure("CardHint.TLabel", background=C["card"], foreground=C["muted"], font=(F, fs(9)))
+    s.configure("CardSection.TLabel", background=C["card"], foreground=C["accent2"], font=(F, fs(9), "bold"))
+    s.map("Card.TLabel", foreground=[("disabled", C["muted"])], background=[("disabled", C["card"])])
+    s.configure("Line.TFrame", background=C["border"])
     s.configure("Muted.TLabel", background=C["bg"], foreground=C["muted"], font=(F, pt(9)))
     s.configure("Done.TLabel", background=C["bg"], foreground=C["green"], font=(F, pt(9), "bold"))
     s.configure("Title.TLabel", background=C["bg"], foreground=C["text"], font=(F, pt(18), "bold"))
@@ -1329,6 +1576,11 @@ def set_theme(root, mode):
     s.configure("Tagline.TLabel", background=C["bg"], foreground=C["accent2"], font=(F, pt(9), "bold"))
     s.configure("AboutTagline.TLabel", background=C["card"], foreground=C["accent2"], font=(F, pt(10), "bold"))
     s.configure("Badge.TLabel", background=C["card"], foreground=C["on_accent"], font=(F, pt(9), "bold"), padding=(12, 4))
+    # the safe-cancel prompts: compact, and their text follows the Aa size like the rest of what you read
+    s.configure("PromptTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, fs(11), "bold"))
+    s.configure("PromptNote.TLabel", background=C["card"], foreground=C["muted"], font=(F, fs(9)))
+    s.configure("StatNum.TLabel", background=C["card"], foreground=C["text"], font=(F, fs(14), "bold"))
+    s.configure("StatLine.TFrame", background=C["border"])
     s.configure("Pill.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, pt(9), "bold"), padding=(12, 5))
     s.configure("Summary.TLabel", background=C["bg"], foreground=C["muted"], font=(F, fs(10)))
     s.configure("Warn.TLabel", background=C["bg"], foreground=C["red"], font=(F, fs(10)))
@@ -1352,6 +1604,7 @@ def set_theme(root, mode):
             ("Card.TButton", C["card"], C["text"], (F, pt(10)), (14, 7)),
             ("CardAccent.TButton", C["card"], C["on_accent"], (F, pt(10), "bold"), (20, 8)),
             ("Ghost.TButton", C["card"], C["muted"], (F, pt(10)), (10, 5)),
+            ("Small.TButton", C["card"], C["text"], (F, pt(9)), (10, 3)),
             ("Tab.TButton", C["bg"], C["muted"], (F, pt(10), "bold"), (16, 7)),
             ("Seg.TButton", C["bg"], C["muted"], (F, pt(9), "bold"), (12, 5)),
             ("Tile.TButton", C["card"], C["text"], (F, pt(10)), (18, 12)),
@@ -1372,7 +1625,7 @@ def set_theme(root, mode):
     s.configure("TEntry", background=C["card"], fieldbackground=C["field"], foreground=C["text"],
                 padding=(10, 6), insertcolor=C["text"])
     s.map("TEntry", background=[("readonly", C["card"])], fieldbackground=[("readonly", C["field"])],
-          foreground=[("readonly", C["muted"])])
+          foreground=[("readonly", C["muted"]), ("disabled", C["muted"])])
 
     for w in ("TCheckbutton", "TRadiobutton"):
         s.configure(w, background=C["card"], foreground=C["text"], focusthickness=0, padding=(0, 3))
@@ -1692,88 +1945,178 @@ class TextSizeSlider:
 
 
 class RuleBox:
-    """Add prefix / Add suffix / Find & replace fields, inside a card."""
+    """The rename boxes, inside a card, in three groups: Add to the name (prefix, suffix, prefix by type),
+    Find & replace, and Rename all (a new base name plus a number)."""
 
-    def __init__(self, parent, title, on_change, hint=None, show_types=False, remember=False):
+    def __init__(self, parent, title, on_change, hint=None, show_types=False, remember=False, show_all=False,
+                 notes=None):
+        self.notes = dict(notes or {})  # {box key: note shown right under that box}
         self.remember = remember  # Rename Files remembers the last preset and boxes between runs
         self.show_date = show_types  # the "Date from" choice is for files (it's where photos have a date taken)
-        # "Prefix by file type" only makes sense for files, so only the Rename Files tab shows it
-        keys = RULE_KEYS if show_types else tuple(k for k in RULE_KEYS if k != "types")
+        # "Prefix by type" only makes sense for files, so only the Rename Files tab shows it.
+        # "Rename all" is for Rename Files and Rename Folders (not for the folders Create Folders makes).
+        skip = (() if show_types else ("types",)) + (() if show_all else ("all", "num", "order"))
+        keys = tuple(k for k in RULE_KEYS if k not in skip)
         self.vars = {k: tk.StringVar() for k in keys}
         # The card is built twice, once per layout, and both copies share the same boxes' text.
         # Switching layout then only swaps which copy shows: nothing gets rebuilt or re-arranged.
         self.cards = {}
         for columns in (True, False):
-            self.cards[columns] = self.build(parent, title, hint, show_types, columns)
+            self.cards[columns] = self.build(parent, title, hint, show_types, show_all, columns)
         self.columns = False
         self.on_change = on_change
         for v in self.vars.values():
             v.trace_add("write", lambda *_: on_change())
+        if show_all:
+            self.update_all_row()
+            for k in ("all", "num", "order"):
+                self.vars[k].trace_add("write", lambda *_: self.update_all_row())
+        if show_types:
+            self.update_types_row()
+            self.vars["types"].trace_add("write", lambda *_: self.update_types_row())
         if self.show_date:
             self.mark_date_from()
             self.update_date_row()
             for v in self.vars.values():
                 v.trace_add("write", lambda *_: self.update_date_row())
 
-    def build(self, parent, title, hint, show_types, columns):
-        """One copy of the card. Columns: one box per row, for the narrow card on the left.
-        Stacked: two boxes per row (the long layout)."""
+    def build(self, parent, title, hint, show_types, show_all, columns):
+        """One copy of the card. Columns: the groups go top to bottom, for the narrow card on the left.
+        Stacked: the groups sit side by side (the long layout)."""
         # in the Columns layout the card is narrow, so the hint goes under the boxes and wraps
-        body = card(parent, title, None if columns else hint)
+        body = card(parent, title)  # hints go under the boxes, one sentence per line, so none gets cut off
         body.master.pack_forget()
-        fields = [(ttk.Label(body, text=label, style="Card.TLabel"),
-                   ttk.Entry(body, textvariable=self.vars[key], width=12 if columns else 26))
-                  for label, key in (("Add prefix", "pre"), ("Add suffix", "suf"), ("Find", "find"), ("Replace with", "repl"))]
-        clear_btn = ttk.Button(body, text="Clear", width=6, style="Ghost.TButton", command=self.clear)
-        preset_btn = ttk.Button(body, text="Presets ▾", style="Ghost.TButton", command=self.show_presets)
-        example_text = "Example:  SM_ .fbx .obj, T_ .png .tga   Files that already start with the prefix are skipped."
+        head = body.master.winfo_children()[0]  # the title row: Presets sits right beside the title
+        width = 12 if columns else 14
+        made = {"find": [], "all_btn": None, "find_head": None, "types_btn": None, "types_row": []}
+        notes = dict(self.notes)
+        if show_types:
+            notes["types"] = "Pick which file types get SM_, T_ or M_.\nFiles that already start with it are skipped."
+
+        def group(where, heading, rows):
+            """A heading, then label + box rows. rows: (label, var key) or (label, var key, widget maker)."""
+            head = ttk.Label(where, text=heading, style="CardSection.TLabel")
+            head.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 1))
+            if heading == FIND_HEADING:
+                made["find_head"] = head
+            r = 0
+            for label, key, *maker in rows:
+                r += 1
+                lab = ttk.Label(where, text=label, style="Card.TLabel")
+                lab.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=2)
+                if maker:
+                    w = maker[0](where)
+                    w.grid(row=r, column=1, sticky="w", pady=2)
+                else:
+                    w = ttk.Entry(where, textvariable=self.vars[key], width=width)
+                    w.grid(row=r, column=1, sticky="we", pady=2)
+                    if key in ("find", "repl"):
+                        made["find"] += [lab, w]
+                row_widgets = [lab, w]
+                if notes.get(key):  # a short note right under its own box
+                    r += 1
+                    note = wrap_to_width(ttk.Label(where, text=notes[key], style="CardHint.TLabel", justify="left",
+                                                   wraplength=300))
+                    note.grid(row=r, column=0, columnspan=2, sticky="we", pady=(0, 4))
+                    row_widgets.append(note)
+                if key == "types":
+                    made["types_row"] = row_widgets  # shown only in the 3D Art Workflow (or once it's set)
+            where.columnconfigure(1, weight=1)
+
+        def types_btn(where):
+            b = ttk.Button(where, style="Small.TButton", command=lambda: self.show_types(b))
+            made["types_btn"] = b
+            return b
+
+        def numbers_btn(where):
+            b = ttk.Button(where, style="Small.TButton", command=lambda: self.show_numbers(b))
+            made["all_btn"] = b
+            return b
+
+        add_rows = [("Add prefix", "pre"), ("Add suffix", "suf")] + ([("Prefix by type", "types", types_btn)] if show_types else [])
+        groups = [("Add to the name", add_rows), (FIND_HEADING, [("Find", "find"), ("Replace with", "repl")])]
+        if show_all:
+            groups.append(("Rename all", [("New name", "all"), ("Numbers", "num", numbers_btn)]))
+        preset_btn = ttk.Button(head, text="Presets  ▾", style="Small.TButton", command=self.show_presets)
+        preset_btn.pack(side="left", padx=(12, 0))
+        clear_btn = ttk.Button(head, text="Clear", width=6, style="Ghost.TButton", command=self.clear)
+        clear_btn.pack(side="right")
         date_row = []
         if self.show_date:  # where {date} comes from; shown for Photography, or when a box has {date}
             date_btn = ttk.Button(body, style="Ghost.TButton", command=lambda: self.show_date_from(date_btn))
             date_row = [ttk.Label(body, text="Date from", style="Card.TLabel"), date_btn]
         if columns:
-            preset_btn.grid(row=0, column=0, sticky="w", pady=(0, 6))
-            clear_btn.grid(row=0, column=1, sticky="e", pady=(0, 6))
-            for r, (label, entry) in enumerate(fields, start=1):
-                label.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
-                entry.grid(row=r, column=1, sticky="we", pady=4)
-            r = len(fields) + 1
-            if show_types:
-                ttk.Label(body, text="Prefix by type", style="Card.TLabel").grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
-                ttk.Entry(body, textvariable=self.vars["types"]).grid(row=r, column=1, sticky="we", pady=4)
-                wrap_to_width(ttk.Label(body, text=example_text, style="CardHint.TLabel", justify="left", wraplength=300)).grid(
-                    row=r + 1, column=0, columnspan=2, sticky="we", pady=(2, 0))
-                r += 2
+            r = 0
+            for i, (heading, rows) in enumerate(groups):
+                g = ttk.Frame(body, style="CardIn.TFrame")
+                g.grid(row=r, column=0, columnspan=2, sticky="we", pady=(6 if r else 0, 0))
+                group(g, heading, rows)
+                r += 1
             if date_row:
-                date_row[0].grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
-                date_row[1].grid(row=r, column=1, sticky="w", pady=4)
+                date_row[0].grid(row=r, column=0, sticky="w", padx=(0, 8), pady=(8, 3))
+                date_row[1].grid(row=r, column=1, sticky="w", pady=(8, 3))
                 r += 1
             if hint:
                 wrap_to_width(ttk.Label(body, text=hint, style="CardHint.TLabel", wraplength=300, justify="left")).grid(
                     row=r, column=0, columnspan=2, sticky="we", pady=(8, 0))
             weights = {1: 1}
         else:
-            for i, (label, entry) in enumerate(fields):
-                r, c = divmod(i, 2)
-                label.grid(row=r, column=c * 2, sticky="w", padx=(0 if c == 0 else 18, 8), pady=4)
-                entry.grid(row=r, column=c * 2 + 1, sticky="we", pady=4)
-            if show_types:
-                ttk.Label(body, text="Prefix by type", style="Card.TLabel").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=4)
-                ttk.Entry(body, textvariable=self.vars["types"]).grid(row=2, column=1, columnspan=3, sticky="we", pady=4)
-                wrap_to_width(ttk.Label(body, text=example_text, style="CardHint.TLabel", justify="left", wraplength=560)).grid(
-                    row=3, column=1, columnspan=3, sticky="we")
+            # groups side by side with a thin line between them
+            c = 0
+            for i, (heading, rows) in enumerate(groups):
+                if i:
+                    ttk.Frame(body, style="Line.TFrame", width=1).grid(row=0, column=c, sticky="ns", padx=14)
+                    c += 1
+                g = ttk.Frame(body, style="CardIn.TFrame")
+                g.grid(row=0, column=c, sticky="nwe")
+                group(g, heading, rows)
+                body.columnconfigure(c, weight=1)
+                c += 1
+            span = c
+            r = 1
+            for text in [hint] if hint else []:
+                wrap_to_width(ttk.Label(body, text=text, style="CardHint.TLabel", justify="left", wraplength=820)).grid(
+                    row=r, column=0, columnspan=span, sticky="we", pady=(6, 0))
+                r += 1
             if date_row:
-                date_row[0].grid(row=4, column=0, sticky="w", padx=(0, 8), pady=4)
-                date_row[1].grid(row=4, column=1, sticky="w", pady=4)
-            clear_btn.grid(row=0, column=4, padx=(12, 0))
-            preset_btn.grid(row=1, column=4, padx=(12, 0))
-            weights = {1: 1, 3: 1}
-        for c in range(5):
-            body.columnconfigure(c, weight=weights.get(c, 0))
-        for w in date_row:
+                dr = ttk.Frame(body, style="CardIn.TFrame")
+                dr.grid(row=r, column=0, columnspan=span, sticky="w", pady=(4, 0))
+                date_row[0].pack(in_=dr, side="left", padx=(0, 8))
+                date_row[1].pack(in_=dr, side="left")
+                for w in date_row:
+                    w.lift(dr)
+            weights = {}
+        for c, w in weights.items():
+            body.columnconfigure(c, weight=w)
+        # what update_date_row shows and hides: the label and button, or (Stacked) the row holding both
+        date_toggle = [dr] if date_row and not columns else date_row
+        for w in date_toggle:
             w.grid_remove()  # update_date_row shows it when it's needed
         return {"outer": body.master, "body": body, "preset_btn": preset_btn, "clear_btn": clear_btn,
-                "entries": [e for _l, e in fields], "date_row": date_row}
+                "date_row": date_row, "date_toggle": date_toggle, "find": made["find"], "find_head": made["find_head"], "all_btn": made["all_btn"],
+                "types_btn": made["types_btn"], "types_row": made["types_row"]}
+
+    # ---- Rename all: the number style and order, and Find & replace turning off while it's used
+    def update_all_row(self):
+        on = renames_all(self.get())
+        style = self.vars["num"].get() if self.vars["num"].get() in NUMBER_STYLES else NUMBER_STYLES[0]
+        order = "oldest first" if self.vars["order"].get() == "taken" else "A to Z"
+        for c in self.cards.values():
+            c["all_btn"].config(text=f"{style.strip()}, {order}  ▾")
+            for w in c["find"]:
+                w.state(["disabled"] if on else ["!disabled"])
+            c["find_head"].config(text=FIND_HEADING + ("  (off while Rename all is used)" if on else ""))
+
+    def show_numbers(self, btn):
+        base = self.vars["all"].get().strip() or "Name"
+        style, order = self.vars["num"].get() or NUMBER_STYLES[0], self.vars["order"].get() or NUMBER_ORDERS[0][0]
+        items = [("How numbers look", None, None)]
+        items += [(f"{base}{s}", lambda s=s: self.vars["num"].set("" if s == NUMBER_STYLES[0] else s), None, None,
+                   s == style) for s in NUMBER_STYLES]
+        items += [("Number them in", None, None)]
+        items += [(label, lambda k=k: self.vars["order"].set("" if k == NUMBER_ORDERS[0][0] else k), None, None,
+                   k == order) for k, label in NUMBER_ORDERS]
+        PopupMenu(btn, items, width=250)
 
     # ---- "Date from": what {date} becomes (Date taken / Date modified / Today), saved in settings
     def date_from(self):
@@ -1786,12 +2129,52 @@ class RuleBox:
             if c["date_row"]:
                 c["date_row"][1].config(text=f"{label}  ▾")
 
+    # ---- Prefix by type: a dropdown of common 3D file types, ticked per prefix (SM_, T_, M_)
+    def update_types_row(self):
+        """Show Prefix by type in the 3D Art Workflow, or once something is picked (e.g. from a preset)."""
+        app = self.preset_btn.winfo_toplevel()
+        text = self.vars["types"].get()
+        show = getattr(app, "workflow", None) == "3d" or bool(text.strip())
+        used = list(dict.fromkeys(parse_type_prefixes(text).values()))
+        label = (", ".join(used) if used else "Select") + "  ▾"
+        for c in self.cards.values():
+            c["types_btn"].config(text=label)
+            for w in c["types_row"]:
+                w.grid() if show else w.grid_remove()
+
+    def show_types(self, btn):
+        PopupMenu(btn, [], width=300, footer=("Clear all", lambda: self.vars["types"].set("")),
+                  build=lambda box: self.build_types(box))
+
+    def build_types(self, box):
+        """In the dropdown: each prefix, then its file types as tick boxes, a few per line."""
+        F = self.preset_btn.winfo_toplevel().F
+        on = parse_type_prefixes(self.vars["types"].get())
+        for prefix, what, exts in TYPE_PREFIX_CHOICES:
+            tk.Label(box, text=f"{prefix}   {what}", anchor="w", bg=C["card"], fg=C["text"],
+                     font=(F, pt(10), "bold"), padx=10).pack(fill="x", pady=(8, 2))
+            grid = tk.Frame(box, bg=C["card"])
+            grid.pack(fill="x", padx=(22, 10))
+            for i, ext in enumerate(exts):
+                v = tk.BooleanVar(value=on.get(ext) == prefix)
+                ttk.Checkbutton(grid, text=ext, variable=v,
+                                command=lambda p=prefix, e=ext, v=v: self.toggle_type(p, e, v.get())).grid(
+                    row=i // 4, column=i % 4, sticky="w", padx=(0, 12))
+
+    def toggle_type(self, prefix, ext, on):
+        mapping = parse_type_prefixes(self.vars["types"].get())
+        if on:
+            mapping[ext] = prefix
+        else:
+            mapping.pop(ext, None)
+        self.vars["types"].set(join_type_prefixes(mapping))
+
     def update_date_row(self):
         """Show "Date from" in the Photography Workflow, or whenever a box has {date} in it."""
         app = self.preset_btn.winfo_toplevel()
         show = getattr(app, "workflow", None) == "photo" or any(DATE_TOKEN in v.get() for v in self.vars.values())
         for c in self.cards.values():
-            for w in c["date_row"]:
+            for w in c["date_toggle"]:
                 w.grid() if show else w.grid_remove()
 
     def show_date_from(self, btn):
@@ -2264,6 +2647,108 @@ class UpdateDialog(tk.Toplevel):
         self.close()
 
 
+class Prompt(tk.Toplevel):
+    """A question in tidy's own rounded style over the dimmed window, like the update prompt (the system
+    message box looks out of place). Shows a badge, a title, big numbers (like "1,500 files" and "18.3 GB")
+    and a short note. ask() waits for a button and returns its value (cancel_value on Escape)."""
+
+    def __init__(self, app, badge, title, stats=(), note="", buttons=(("OK", True),), cancel_value=None):
+        super().__init__(app)
+        self.app, self.result, self.cancel_value = app, cancel_value, cancel_value
+        self.withdraw()
+        self.scrim = tk.Toplevel(app)
+        self.scrim.overrideredirect(True)
+        if IS_MAC:  # keep the dim layer and the prompt above tidy's window, never hidden behind it
+            self.scrim.transient(app)
+            self.transient(app)
+        self.scrim.configure(bg="#000000")
+        try:
+            self.scrim.attributes("-alpha", 0.45)
+        except tk.TclError:
+            pass
+        self.overrideredirect(True)
+        key = key_color(C["bg"])
+        self.configure(bg=key)
+        try:  # see-through corners around the rounded panel
+            if os.name == "nt":
+                self.wm_attributes("-transparentcolor", key)
+            elif IS_MAC:
+                self.wm_attributes("-transparent", True)
+                self.configure(bg="systemTransparent")
+        except tk.TclError:
+            pass
+        panel = popup_panel(self, expand=True)
+        wrap = int(320 * TEXT["factor"])  # wider with bigger text, so lines break in the same places
+        body = ttk.Frame(panel, style="CardIn.TFrame", padding=(20, 16))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=badge, style="Badge.TLabel").pack(anchor="w")
+        ttk.Label(body, text=title, style="PromptTitle.TLabel", wraplength=wrap, justify="left").pack(anchor="w", pady=(10, 0))
+        if stats:  # big numbers side by side, each with a small word under it
+            row = ttk.Frame(body, style="CardIn.TFrame")
+            row.pack(anchor="w", pady=(10, 0))
+            for i, (num, word) in enumerate(stats):
+                if i:
+                    ttk.Frame(row, style="StatLine.TFrame", width=1).pack(side="left", fill="y", padx=16)
+                box = ttk.Frame(row, style="CardIn.TFrame")
+                box.pack(side="left")
+                ttk.Label(box, text=num, style="StatNum.TLabel").pack(anchor="w")
+                ttk.Label(box, text=word, style="CardHint.TLabel").pack(anchor="w")
+        if note:
+            ttk.Label(body, text=note, style="PromptNote.TLabel", wraplength=wrap, justify="left").pack(
+                anchor="w", pady=(10, 0))
+        btns = ttk.Frame(body, style="CardIn.TFrame")
+        btns.pack(fill="x", pady=(16, 0))
+        for i, (text, value) in enumerate(reversed(buttons)):  # the last one is the main button, at the right
+            ttk.Button(btns, text=text, style="CardAccent.TButton" if i == 0 else "Card.TButton",
+                       command=lambda v=value: self.close(v)).pack(side="right", padx=(0 if i == 0 else 0, 0 if i == 0 else 8))
+        self.main_value = buttons[-1][1]
+        self.bind("<Escape>", lambda _e: self.close(self.cancel_value))
+        self.bind("<Return>", lambda _e: self.close(self.main_value))
+        self._follow = app.bind("<Configure>", lambda _e: self.place_over_app(), add="+")
+        self.place_over_app()
+        self.scrim.deiconify()
+        self.deiconify()
+        round_corners(self)
+        self.lift()
+        self.focus_force()
+        if IS_MAC:  # never grab a borderless window on a Mac (it can slip behind tidy and freeze it)
+            app.close_on_outside_click(self, lambda: self.close(self.cancel_value), self.place_over_app)
+        else:
+            self.grab_set()
+
+    def place_over_app(self):
+        app = self.app
+        x, y, w, h = app.winfo_rootx(), app.winfo_rooty(), app.winfo_width(), app.winfo_height()
+        self.scrim.geometry(f"{w}x{h}+{x}+{y}")
+        self.update_idletasks()
+        pw, ph = self.winfo_reqwidth(), self.winfo_reqheight()
+        self.geometry(f"{pw}x{ph}+{x + (w - pw) // 2}+{y + max(0, (h - ph) // 3)}")
+        self.scrim.lift()
+        self.lift()
+
+    def close(self, value):
+        if not self.winfo_exists():
+            return
+        self.result = value
+        try:
+            self.app.unbind("<Configure>", self._follow)
+            self.grab_release()
+        except tk.TclError:
+            pass
+        if IS_MAC and (self.app._outside or (None,))[0] is self:
+            self.app._outside = None
+        self.scrim.destroy()
+        self.destroy()
+
+    def ask(self):
+        self.wait_window(self)
+        return self.result
+
+
+def ask_prompt(app, *args, **kw):
+    return Prompt(app, *args, **kw).ask()
+
+
 class AboutDialog(tk.Toplevel):
     """Small themed 'About tidy' window."""
 
@@ -2553,6 +3038,8 @@ class Tab(ttk.Frame):
         self.folder_btn.state(["!disabled"] if self._folder and os.path.isdir(self._folder) else ["disabled"])
 
     def load(self, paths, add):
+        if self.app.busy():
+            return
         paths = [os.path.normpath(p) for p in paths]
         self.items = (self.items + [p for p in paths if p not in self.items]) if add else paths
         self.after_load()
@@ -2673,11 +3160,21 @@ class Tab(ttk.Frame):
         if not self.plan:
             messagebox.showinfo("Nothing to do", "Nothing would change. Load items and set some rules first.")
             return
-        if not self.confirm():
+        if self.app.busy() or not self.confirm():
             return
-        done = self.app.execute(self.plan, copying=self.copying())
-        if done:
-            self.clear_after_run()
+        self.app.execute(self.plan, copying=self.copying(), verb=self.run_verb, on_done=self.after_run)
+
+    def after_run(self, finished, kept):
+        if finished:
+            if kept:
+                self.clear_after_run()
+            return
+        # stopped partway: take what's done off the list and leave the rest, so Go carries on from there
+        if kept:  # (a moved item is listed under its new path by now; a copied one under its old path)
+            done = {s if self.copying() else d for s, d in kept}
+            self.items = [p for p in self.items if p not in done]
+            self.after_load()
+            self.refresh()
 
     def clear_after_run(self):
         """The files are done, so empty this tab's list."""
@@ -2685,8 +3182,20 @@ class Tab(ttk.Frame):
         self.after_load()
         self.refresh()
 
+    run_verb = "Renaming"
+    item_word = "files"
+
     def confirm(self):
-        return messagebox.askyesno("Confirm", f"Rename {len(self.plan)} items?" + clash_note(self.clashes))
+        n = len(self.plan)
+        return self.ask(f"Rename {n:,} {self.item_word[:-1] if n == 1 else self.item_word}?" + clash_note(self.clashes), "rename")
+
+    def ask(self, text, verb):
+        """The Confirm box. A big job gets a warning with how many files and gigabytes it goes through."""
+        count, size = job_size([src for src, _dst in self.plan])
+        if not is_big_job(count, size):
+            return messagebox.askyesno("Confirm", text)
+        return big_job_prompt(self.app, text.split("\n")[0], count, size, self.item_word, f"{verb.capitalize()} {self.item_word}",
+                              extra=clash_note(self.clashes).strip())
 
     def copying(self):
         return False
@@ -2700,8 +3209,9 @@ class RenameFilesTab(Tab):
     def build(self):
         self.picker = FilePicker(self, self.load)
         self.top = [self.picker.row]
-        self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_types=True, remember=True,
-                             hint="Suffixes go before the extension:  Barrel + _LOD0 = Barrel_LOD0.fbx.  {date} = the photo's or file's date.")
+        self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_types=True, remember=True, show_all=True,
+                             hint="Type {date} in any box for the photo's or file's date.",
+                             notes={"suf": "Goes before the extension:\nBarrel + _LOD0 = Barrel_LOD0.fbx"})
         self.preview_card("Green = will change.  Yellow = name already taken.  Right-click or Delete to take rows off the list.",
                           ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
         self.bind_list_keys()
@@ -2718,14 +3228,15 @@ class RenameFilesTab(Tab):
         r = self.rules.get()
         date_from = self.rules.date_from()
         missing = 0
-        for i, p in enumerate(self.items):
+        items, nums = numbering(self.items, r)  # Rename all: shown in the order they get numbered
+        for i, p in enumerate(items):
             old = os.path.basename(p)
             if not os.path.exists(p):
                 missing += 1
                 t.insert("", "end", iid="F::" + p, text="  " + old, values=(MISSING, os.path.dirname(p)),
                                  tags=tags_for(i, missing=True))
                 continue
-            new = rename_file(old, r, p, date_from)
+            new = rename_file(old, r, p, date_from, *nums.get(p, (None, 1, True)))
             if new != old:
                 self.plan.append((p, os.path.join(os.path.dirname(p), new)))
             t.insert("", "end", iid="F::" + p, text="  " + old,
@@ -2740,6 +3251,7 @@ class RenameFilesTab(Tab):
 # ---------------------------------------------------------------- tab 2: rename folders
 class RenameFoldersTab(Tab):
     go_text = "Rename Folders"
+    item_word = "folders"
     empty_text = "Click  ＋ Add Folder  to start"
 
     def build(self):
@@ -2751,7 +3263,7 @@ class RenameFoldersTab(Tab):
         self.count = ttk.Label(row, text="No folders", style="Pill.TLabel")
         self.count.pack(side="right")
         ttk.Button(row, text="Clear List", command=lambda: self.load([], False)).pack(side="right", padx=(0, 10))
-        self.rules = RuleBox(self, "Rename", self.schedule_refresh)
+        self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_all=True)
         self.preview_card("Green = will change.  Yellow = name already taken.  Right-click or Delete to take rows off the list.",
                           ("new", "where"), ("Current folder name", "New name", "Location"), (250, 250, 260))
         self.bind_list_keys()
@@ -2784,14 +3296,15 @@ class RenameFoldersTab(Tab):
             return
         r = self.rules.get()
         missing = 0
-        for i, p in enumerate(self.items):
+        items, nums = numbering(self.items, r)  # Rename all: shown in the order they get numbered
+        for i, p in enumerate(items):
             old = os.path.basename(p)
             if not os.path.isdir(p):
                 missing += 1
                 t.insert("", "end", iid="D::" + p, text="  📁  " + old, values=(MISSING, os.path.dirname(p)),
                                  tags=tags_for(i, missing=True))
                 continue
-            new = safe_folder_name(apply_rename(old, r, file_date(p)) or old)
+            new = safe_folder_name(apply_rename(old, r, file_date(p), "", *nums.get(p, (None, 1, True))[:2]) or old)
             if new != old:
                 self.plan.append((p, os.path.join(os.path.dirname(p), new)))
             t.insert("", "end", iid="D::" + p, text="  📁  " + old,
@@ -2928,6 +3441,7 @@ class CreateFoldersTab(Tab):
                 left.extend(groups.pop(k))
 
         frules = self.app.files_tab.rules.get() if self.use_file_rules.get() else None
+        _order, nums = numbering(self.items, frules)  # Rename all numbers the files across all folders
         missing = 0
         for auto in sorted(groups, key=str.lower):
             members = groups[auto]
@@ -2942,7 +3456,8 @@ class CreateFoldersTab(Tab):
                     t.insert(node, "end", iid="F::" + p, text=old, values=(MISSING, ""),
                                      tags=tags_for(i, missing=True))
                     continue
-                new = rename_file(old, frules, p, self.app.files_tab.rules.date_from()) if frules else old
+                new = (rename_file(old, frules, p, self.app.files_tab.rules.date_from(), *nums.get(p, (None, 1, True)))
+                       if frules else old)
                 dst = os.path.join(self.dest_dir or os.path.dirname(p), fname, new)
                 self.plan.append((p, dst))
                 t.insert(node, "end", iid="F::" + p, text=old, values=(new if new != old else "", ""),
@@ -2975,10 +3490,16 @@ class CreateFoldersTab(Tab):
     def copying(self):
         return self.action.get() == "copy"
 
+    @property
+    def run_verb(self):
+        return "Copying" if self.copying() else "Moving"
+
     def confirm(self):
         verb = "Copy" if self.copying() else "Move"
         folders = len({os.path.dirname(d) for _, d in self.plan})
-        return messagebox.askyesno("Confirm", f"{verb} {len(self.plan)} files into {folders} folders?" + clash_note(self.clashes))
+        n = len(self.plan)
+        return self.ask(f"{verb} {n:,} {'file' if n == 1 else 'files'} into {folders} {'folder' if folders == 1 else 'folders'}?"
+                        + clash_note(self.clashes), verb.lower())
 
 
 # ---------------------------------------------------------------- tab 4: find duplicates
@@ -3026,6 +3547,8 @@ class DuplicatesTab(Tab):
                           ("what", "place"), ("File", "What happens", "Location"), (280, 220, 260))
         self.short_hint = self.long_hint  # (the base class shortens hints that mention Select)
         self.tree.bind("<Double-1>", self.pick_keeper)
+        self.held = None      # a scan that's waiting: too big to start without asking, or stopped
+        self.scan_btn = ttk.Button(self.go_btn.master, takefocus=False)
         self.bind_list_keys()
 
     def after_load(self):
@@ -3033,11 +3556,14 @@ class DuplicatesTab(Tab):
         self.keep = {k: v for k, v in self.keep.items() if v in self.items}
         self.start_scan()
 
-    def start_scan(self):
-        """Look for copies in the background, so the window stays usable on big folders."""
+    def start_scan(self, confirmed=False):
+        """Look for copies in the background, so the window stays usable on big folders. First a quick pass that
+        only looks at sizes; if the files that need reading come to a big job, ask before reading them."""
         self._scan_id += 1
         scan_id, items = self._scan_id, list(self.items)
         self.groups = []
+        self.held = None
+        self.show_scan_btn(None)
         if not items:
             self.scanning = None
             return
@@ -3045,20 +3571,50 @@ class DuplicatesTab(Tab):
         result = {}
 
         def work():
-            result["groups"] = find_duplicates(items, progress=lambda d, t: setattr(self, "scanning", (d, t)),
+            result["todo"] = same_size_groups(items)
+        threading.Thread(target=work, daemon=True).start()
+        self.after(100, self._poll_scan, scan_id, result, confirmed)
+
+    def _read(self, scan_id, todo, result):
+        self.show_scan_btn("stop")
+
+        def work():
+            result["groups"] = read_duplicates(todo, progress=lambda d, t: setattr(self, "scanning", (d, t)),
                                                stop=lambda: scan_id != self._scan_id)
         threading.Thread(target=work, daemon=True).start()
-        self.after(100, self._poll_scan, scan_id, result)
 
-    def _poll_scan(self, scan_id, result):
-        if scan_id != self._scan_id:  # a newer scan took over
+    def _poll_scan(self, scan_id, result, confirmed=False):
+        if scan_id != self._scan_id:  # a newer scan took over, or Stop scan was pressed
             return
+        if "todo" in result and "reading" not in result:
+            todo = result["todo"]
+            files, size = scan_size(todo)
+            if is_big_job(files, size) and not confirmed:
+                self.scanning = None
+                self.held = {"files": files, "size": size, "why": "big"}
+                self.refresh()
+                self.show_scan_btn("start")
+                n = len(self.items)
+                if not ask_prompt(self.app, "⚠  Big scan", f"Read through {files:,} files to find copies?",
+                                  [(f"{files:,}", "files to read"), (gigabytes(size), "in total")],
+                                  f"Of the {n:,} files loaded, these share a size with another file, so tidy reads "
+                                  "them to compare. It may take a while. Nothing changes while it looks, and Stop scan "
+                                  "ends it any time.", (("Not now", False), ("Start scan", True)),
+                                  cancel_value=False):
+                    return  # stays paused: Start scan at the bottom starts it later
+                if scan_id != self._scan_id:
+                    return
+                self.held = None
+                self.scanning = (0, files)
+            result["reading"] = True
+            self._read(scan_id, todo, result)
         if "groups" not in result:
             self.refresh()
-            self.after(150, self._poll_scan, scan_id, result)
+            self.after(150, self._poll_scan, scan_id, result, confirmed)
             return
         self.groups = result["groups"]
         self.scanning = None
+        self.show_scan_btn(None)
         self.refresh()
 
     def remove_items(self, paths):
@@ -3076,6 +3632,29 @@ class DuplicatesTab(Tab):
         self.app.status.config(text=f"Removed {n} {'file' if n == 1 else 'files'} from the list. "
                                     "Nothing was deleted.", style="Muted.TLabel")
 
+    def stop_scan(self):
+        """Stop looking. Nothing has been changed by a scan, so stopping is always safe."""
+        if self.scanning is None:
+            return
+        done, total = self.scanning
+        self._scan_id += 1  # the scan checks this between files (and inside big ones) and gives up
+        self.scanning = None
+        self.groups = []
+        self.held = {"why": "stopped", "done": done, "files": total}
+        self.show_scan_btn("start")
+        self.refresh()
+
+    def show_scan_btn(self, what):
+        """Stop scan while scanning, Start scan when a big scan is waiting or was stopped, else hidden."""
+        if what is None:
+            self.scan_btn.pack_forget()
+            return
+        if what == "stop":
+            self.scan_btn.config(text="Stop scan", command=self.stop_scan)
+        else:
+            self.scan_btn.config(text="Start scan", command=lambda: self.start_scan(confirmed=True))
+        self.scan_btn.pack(side="right", padx=(0, 10), after=self.go_btn)
+
     def keeper(self, key, paths):
         k = self.keep.get(key)
         return k if k in paths else paths[0]
@@ -3092,6 +3671,17 @@ class DuplicatesTab(Tab):
         if not self.items:
             self.show_empty(t)
             self.set_summary("")
+            return
+        if self.held:
+            h = self.held
+            if h["why"] == "big":
+                lines = ("Big scan: not started yet.", "Press Start scan when ready.")
+                self.set_summary(f"{h['files']:,} files  ·  {gigabytes(h['size'])} to read")
+            else:
+                lines = ("Scan stopped.", "Nothing was changed.")
+                self.set_summary(f"Stopped after checking {h['done']:,} of {h['files']:,} files")
+            for i, line in enumerate(lines):  # short lines: the first column is narrow
+                t.insert("", "end", iid=f"EMPTY{i or ''}", text="   " + line, tags=("empty",))
             return
         if not self.groups:
             t.insert("", "end", iid="EMPTY", text="   No duplicates. Every file here is one of a kind.", tags=("empty",))
@@ -3152,39 +3742,76 @@ class DuplicatesTab(Tab):
         if self.scanning is not None:
             return
         self.refresh()
+        if self.held:
+            messagebox.showinfo("Scan first", "Press Start scan first, so tidy can find the duplicates.")
+            return
         if not self.extras:
             messagebox.showinfo("Nothing to do", "No duplicates to clean up. Load files or a folder first.")
             return
+        if self.app.busy():
+            return
         n = len(self.extras)
         copies = f"{n} extra {'copy' if n == 1 else 'copies'}"
+        count, size = job_size(self.extras)
+        big = is_big_job(count, size)
         if self.rules.where.get() == "folder":
-            if messagebox.askyesno("Confirm", f"Move {copies} into a Duplicates folder?"):
-                if self.app.execute(self.plan):
-                    self.clear_after_run()
+            title = f"Move {copies} into a Duplicates folder?"
+            if (big_job_prompt(self.app, title, count, size, "copies", "Move copies") if big
+                    else messagebox.askyesno("Confirm", title)):
+                self.app.execute(self.plan, on_done=self.after_run)
             return
-        if not messagebox.askyesno("Confirm", f"Move {copies} to the {TRASH_NAME}?\n\n"
-                                              f"You can put them back from the {TRASH_NAME} if you need them."):
+        title = f"Move {copies} to the {TRASH_NAME}?"
+        back = f"You can put them back from the {TRASH_NAME} if you need them."
+        if not (big_job_prompt(self.app, title, count, size, "copies", f"Move to {TRASH_NAME}", extra=back) if big
+                else messagebox.askyesno("Confirm", f"{title}\n\n{back}")):
             return
-        done, errors = [], []
-        for p in self.extras:
-            try:
-                move_to_trash(p)
-                done.append(p)
-            except Exception as e:
-                errors.append(f"{os.path.basename(p)}: {e}")
+        extras = list(self.extras)
+
+        def work(stop, progress):
+            done, errors = [], []
+            for i, p in enumerate(extras):
+                if stop():  # one file at a time, so Cancel never leaves one half moved
+                    break
+                progress(i, len(extras))
+                try:
+                    move_to_trash(p)
+                    done.append(p)
+                except Exception as e:
+                    errors.append(f"{os.path.basename(p)}: {e}")
+            return done, errors, stop()
+
+        self.app.start_job(f"Moving to the {TRASH_NAME}", len(extras), work, self._trashed)
+
+    def _trashed(self, result):
+        done, errors, stopped = result
         self.app.forget_undo()
-        msg = f"Done. {len(done)} {'copy' if len(done) == 1 else 'copies'} moved to the {TRASH_NAME}."
-        if errors:
-            msg += f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15])
-        messagebox.showinfo("Finished", msg)
-        self.app.status.config(text="✓  " + msg.splitlines()[0], style="Done.TLabel" if done else "Muted.TLabel")
-        if done:
+        if self.app._closing:
+            return
+        word = lambda k: "copy" if k == 1 else "copies"
+        if stopped:
+            msg = (f"Stopped. {len(done)} {word(len(done))} moved to the {TRASH_NAME}. "
+                   f"The other {len(self.extras) - len(done)} weren't touched.")
+            left = len(self.extras) - len(done)
+            ask_prompt(self.app, "■  Stopped", "Stopped safely", [(f"{len(done):,}", f"moved to the {TRASH_NAME}"),
+                                                                    (f"{left:,}", "not touched")],
+                       f"Nothing was left half done. You can get the moved ones back from the {TRASH_NAME}."
+                       + (f"\n\n{len(errors)} couldn't be moved." if errors else ""), (("OK", True),))
+        else:
+            msg = f"Done. {len(done)} {word(len(done))} moved to the {TRASH_NAME}."
+            if errors:
+                msg += f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15])
+            messagebox.showinfo("Finished", msg)
+        self.app.status.config(text=("■  " if stopped else "✓  ") + msg.splitlines()[0],
+                               style="Done.TLabel" if done and not stopped else "Muted.TLabel")
+        if stopped:  # what's gone from its spot drops off the list; the rest stays for another go
+            self.refresh()
+        elif done:
             self.clear_after_run()
 
 
 # ---------------------------------------------------------------- home page
 HOME_TOOLS = [  # (name, what it does, tab index)
-    ("Rename Files", "Prefixes, suffixes, find & replace, and type prefixes like SM_ and T_.", 0),
+    ("Rename Files", "Prefixes, suffixes, find & replace, or one new name for all of them.", 0),
     ("Rename Folders", "Rename a set of folders, or every folder inside one.", 1),
     ("Create Folders", "Sort files into folders by shared name, like Barrel_01_*.", 2),
     ("Find Duplicates", "Find copies of the same file, even with different names, and clear them out.", 3),
@@ -3454,6 +4081,30 @@ def place_window(saved, areas, frame=(0, 40)):
 
 
 # ---------------------------------------------------------------- main window
+RESIZE_FRAME_MS = 33  # while you drag the window edge, tidy lays itself out at most this often (about 30 times a second)
+
+
+def stop_full_repaints(window):
+    """Windows only. Tk's window classes ask Windows to repaint every widget whenever a window changes
+    size, even widgets that didn't move, so each step of dragging the window edge repainted all of tidy.
+    Tk already redraws the widgets whose size changes, so tidy turns that off (once, for its window classes)."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        user32.GetClassLongPtrW.restype = ctypes.c_size_t
+        user32.GetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_size_t]
+        GCL_STYLE, CS_VREDRAW, CS_HREDRAW = -26, 0x1, 0x2
+        for hwnd in (int(window.wm_frame(), 16), window.winfo_id()):  # the frame class and the widget class
+            style = user32.GetClassLongPtrW(hwnd, GCL_STYLE)
+            user32.SetClassLongPtrW(hwnd, GCL_STYLE, style & ~(CS_VREDRAW | CS_HREDRAW))
+    except Exception:
+        pass
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -3476,8 +4127,16 @@ class App(tk.Tk):
         if self.layout_mode not in LAYOUTS:
             self.layout_mode = DEFAULT_LAYOUT
 
+        # Everything sits on one panel that follows the window edge as you drag it, at most RESIZE_FRAME_MS
+        # apart (see on_window_resize). Laying the whole window out again on every step of the drag, which
+        # Windows sends far more often than the screen can show, is what made resizing lag.
+        self.body = ttk.Frame(self)
+        self._fit_job = None
+        self._fit_at = 0.0
+        self.bind_class("TidyWindow", "<Configure>", self.on_window_resize, add="+")  # the window only, not every widget
+
         head = ttk.Frame(self, padding=(22, 16, 22, 6))
-        head.pack(fill="x")
+        head.pack(in_=self.body, fill="x")
         ttk.Label(head, image=self.logo_imgs["40"]).pack(side="left", padx=(0, 10))
         name = ttk.Frame(head)
         name.pack(side="left")
@@ -3500,11 +4159,17 @@ class App(tk.Tk):
         self.mark_view()
 
         bar = ttk.Frame(self, padding=(22, 8, 22, 12))
-        bar.pack(side="bottom", fill="x")
+        bar.pack(in_=self.body, side="bottom", fill="x")
         self.status = ttk.Label(bar, text="Ready", style="Muted.TLabel")
         self.status.pack(side="left")
         self.undo_btn = ttk.Button(bar, text="↶  Undo Last Action", command=self.undo, state="disabled")
         self.undo_btn.pack(side="right")
+        # shown only while a long job runs (see start_job)
+        self.cancel_btn = ttk.Button(bar, text="Cancel", command=self.cancel_job)
+        self.job_bar = tk.Canvas(bar, width=200, height=10, highlightthickness=0, bd=0)
+        self.bar = bar
+        self.job = None
+        self._closing = False
         self.update_link = ttk.Label(bar, style="Update.TLabel", cursor="hand2")  # shown only if there's a newer tidy
         # a quiet "Check for updates" link in the same spot, for anyone who wants to look right now
         self.check_link = ttk.Label(bar, text="↻  Check for updates", style="Check.TLabel", cursor="hand2")
@@ -3522,12 +4187,12 @@ class App(tk.Tk):
 
         # Tabs: every page is built once. Switching just puts the finished page on screen, so nothing is rebuilt.
         tabbar = self.tabbar = ttk.Frame(self, padding=(16, 0, 16, 0))
-        tabbar.pack(fill="x")
+        tabbar.pack(in_=self.body, fill="x")
         # Only the page you see is on screen; the others are taken off and catch up on the window size
         # when you open them. On Windows every page on screen, even one covered by another, costs time
         # on each step of dragging the window edge, so keeping all five there made resizing laggy.
         stack = self.stack = ttk.Frame(self)
-        stack.pack(fill="both", expand=True, padx=16)
+        stack.pack(in_=self.body, fill="both", expand=True, padx=16)
         stack.bind("<Configure>", lambda _e: self.fit_page(self.shown_page()))
 
         self.files_tab = RenameFilesTab(stack, self)
@@ -3625,6 +4290,16 @@ class App(tk.Tk):
         update_settings(self.settings, lambda s: s.update(last_preset=preset_name, last_rules=rules))
 
     def on_close(self):
+        if self.job:  # never close in the middle of a file: stop safely first, then close
+            if self._closing or not ask_prompt(
+                    self, "■  Still working", "Stop and close tidy?", (),
+                    f"tidy is still {self.job['verb'].lower()}. It stops between files: what's already done stays "
+                    "done, and nothing is left half done.", (("Keep working", False), ("Stop and close", True)),
+                    cancel_value=False):
+                return
+            self._closing = True
+            self.cancel_job()
+            return  # _poll_job calls on_close again once the job has stopped
         # keep any edits made after loading a preset; if the boxes changed, it's no longer that preset
         rules = self.files_tab.rules.get()
         changes = {"last_rules": rules}
@@ -3824,6 +4499,26 @@ class App(tk.Tk):
     def shown_page(self):
         return self.home if getattr(self, "home_showing", True) else self.current_tab()
 
+    def on_window_resize(self, e):
+        """Follow the window edge live, but lay out at most once per RESIZE_FRAME_MS; the last size of a
+        drag always gets laid out."""
+        if e.widget is not self:
+            return
+        if not self.body.place_info().get("width"):  # the first time the window shows
+            stop_full_repaints(self)
+        wait = RESIZE_FRAME_MS - (time.monotonic() - self._fit_at) * 1000
+        if wait <= 0:
+            self.fit_body()
+        elif not self._fit_job:
+            self._fit_job = self.after(int(wait) + 1, self.fit_body)
+
+    def fit_body(self):
+        if self._fit_job:
+            self.after_cancel(self._fit_job)
+            self._fit_job = None
+        self._fit_at = time.monotonic()
+        self.body.place(x=0, y=0, width=self.winfo_width(), height=self.winfo_height())
+
     def fit_page(self, page):
         """Make a page fill the space under the tabs."""
         w, h = self.stack.winfo_width(), self.stack.winfo_height()
@@ -3866,38 +4561,125 @@ class App(tk.Tk):
     def current_tab(self):
         return self.tabs[self.current]
 
-    def execute(self, plan, copying=False):
-        """Run (src, dst) moves/renames/copies. Returns how many succeeded."""
-        log, errors = [], []
-        for src, dst in plan:
-            try:
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
-                if src.lower() == dst.lower():
-                    if copying or src == dst:
-                        continue
-                    rename_case_only(src, dst)
-                else:
-                    dst = unique_path(dst)
-                    if copying:
-                        (shutil.copytree if os.path.isdir(src) else shutil.copy2)(src, dst)
-                    else:
-                        shutil.move(src, dst)
-                log.append((src, dst, copying))
-            except Exception as e:
-                errors.append(f"{os.path.basename(src)}: {e}")
+    def execute(self, plan, copying=False, on_done=None, verb=None):
+        """Run (src, dst) moves/renames/copies in the background, with a Cancel button at the bottom.
+        on_done(finished, kept) is called on the window's thread afterwards: finished is False if Cancel was
+        pressed, kept is the (src, dst) pairs that were done and kept (empty if the user put them back)."""
+        verb = verb or ("Copying" if copying else "Moving")
 
-        self.undo_log = log
-        self.undo_btn.config(state="normal" if log else "disabled")
-        msg = f"Done. {len(log)} items {'copied' if copying else 'changed'}."
-        if errors:
-            msg += f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15])
-        messagebox.showinfo("Finished", msg)
-        self.status.config(text="✓  " + msg.splitlines()[0], style="Done.TLabel" if log else "Muted.TLabel")
-        if not copying:
-            mapping = [(s, d) for s, d, _ in log]
-            for t in self.tabs:
-                t.remap(mapping)
-        return len(log)
+        def work(stop, progress):
+            return run_plan(plan, copying, stop, progress)
+
+        def finish(result):
+            log, errors, stopped = result
+            self.undo_log = log
+            self.undo_btn.config(state="normal" if log else "disabled")
+            if not copying:
+                mapping = [(s, d) for s, d, _ in log]
+                for t in self.tabs:
+                    t.remap(mapping)
+            if self._closing:
+                return
+            n, total = len(log), len(plan)
+            past = {"Copying": "copied", "Renaming": "renamed"}.get(verb, "moved")
+            if stopped:
+                head = f"Stopped. {n:,} of {total:,} items were {past}."
+                self.status.config(text="■  " + head, style="Muted.TLabel")
+                stats = [(f"{n:,}", past), (f"{total - n:,}", "not touched")]
+                problems = f"\n\n{len(errors)} couldn't be done." if errors else ""
+                if n and ask_prompt(self, "■  Stopped", f"Stopped safely after {n:,} of {total:,}", stats,
+                                    f"Nothing was left half done. Put the {n:,} back the way they were, or keep them? "
+                                    "(Undo Last Action still works later.)" + problems,
+                                    (("Keep them", False), ("Put them back", True)), cancel_value=False):
+                    self.undo()
+                    log = []
+                elif not n:
+                    ask_prompt(self, "■  Stopped", "Stopped before anything changed", (),
+                               "Every file is just as it was." + problems, (("OK", True),))
+            else:
+                msg = f"Done. {n} items {'copied' if copying else 'changed'}."
+                if errors:
+                    msg += f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15])
+                messagebox.showinfo("Finished", msg)
+                self.status.config(text="✓  " + msg.splitlines()[0], style="Done.TLabel" if log else "Muted.TLabel")
+            if on_done:
+                on_done(not stopped, [(s, d) for s, d, _c in log])
+
+        self.start_job(verb, len(plan), work, finish)
+
+    # ---- long jobs: they run in the background so the window stays awake and Cancel can be pressed
+    def start_job(self, verb, total, work, finish):
+        """work(stop, progress) runs in a background thread and must not touch the window. finish(result) runs
+        here afterwards. Cancel only asks work to stop; work checks between files, so nothing is left half done."""
+        job = self.job = {"verb": verb, "progress": (0, total), "stop": threading.Event(), "result": None,
+                          "done": threading.Event(), "finish": finish}
+
+        def run():
+            try:
+                job["result"] = work(job["stop"].is_set, lambda d, t: job.update(progress=(d, t)))
+            finally:
+                job["done"].set()
+        for t in self.tabs:
+            t.go_btn.state(["disabled"])
+        self.undo_btn.state(["disabled"])
+        self.status.config(text=f"{verb}...", style="Muted.TLabel")
+        threading.Thread(target=run, daemon=True).start()
+        self.after(60, self._poll_job, job, True)
+
+    def _poll_job(self, job, first=False):
+        if not job["done"].is_set():
+            if first:  # only jobs that take a moment get the bar and Cancel, so quick ones don't flicker
+                self._hidden = [(w, w.pack_info()) for w in self.bar.pack_slaves() if w is not self.status]
+                for w, _info in self._hidden:
+                    w.pack_forget()
+                self.cancel_btn.config(text="Cancel", state="normal")
+                self.cancel_btn.pack(side="right")
+                self.job_bar.pack(side="right", padx=(0, 16))
+            done, total = job["progress"]
+            self.draw_job_bar(done / total if total else 0)
+            if not job["stop"].is_set():
+                self.status.config(text=f"{job['verb']} {min(done + 1, total):,} of {total:,}", style="Muted.TLabel")
+            self.after(100, self._poll_job, job)
+            return
+        if self.cancel_btn.winfo_ismapped():
+            self.cancel_btn.pack_forget()
+            self.job_bar.pack_forget()
+            for w, info in getattr(self, "_hidden", ()):
+                info.pop("in", None)
+                w.pack(**info)
+        self.job = None
+        for t in self.tabs:
+            t.go_btn.state(["!disabled"])
+        if self.undo_log:
+            self.undo_btn.state(["!disabled"])
+        if job["result"] is not None:
+            job["finish"](job["result"])
+        if self._closing:
+            self.on_close()
+
+    def draw_job_bar(self, frac):
+        """A slim rounded progress line, like the one in the update prompt."""
+        bar = self.job_bar
+        bar.configure(bg=C["bg"])
+        w = int(bar["width"])
+        bar.delete("all")
+        bar.create_line(5, 5, w - 5, 5, width=6, capstyle="round", fill=C["border"])
+        if frac > 0:
+            bar.create_line(5, 5, 5 + max(1, (w - 10) * min(frac, 1)), 5, width=6, capstyle="round", fill=C["accent"])
+
+    def cancel_job(self):
+        job = self.job
+        if job and not job["stop"].is_set():
+            job["stop"].set()
+            self.cancel_btn.config(text="Stopping...", state="disabled")
+            self.status.config(text="Stopping safely after the current file", style="Muted.TLabel")
+
+    def busy(self):
+        """True (and says so) while a long job runs, so nothing new starts on top of it."""
+        if self.job:
+            self.status.config(text="Busy: wait for this to finish, or press Cancel", style="Warn.TLabel")
+            return True
+        return False
 
     # ---- update notice: one quiet check on launch, nothing shown unless there's a newer version
     def _check_for_update(self):
@@ -3968,7 +4750,7 @@ class App(tk.Tk):
         self.undo_btn.config(state="disabled")
 
     def undo(self):
-        if not self.undo_log:
+        if not self.undo_log or self.job:
             return
         problems, restored = 0, []
         for src, dst, was_copy in reversed(self.undo_log):
