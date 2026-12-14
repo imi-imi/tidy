@@ -59,24 +59,36 @@ app.set_layout("stacked"); app.update()
 drag("Rename Files, Stacked")
 app.show_tab(3); app.update()
 drag("Duplicates, Stacked")
-if os.name == "nt":
+if os.name == "nt" and hasattr(tidy, "stop_full_repaints"):
     import ctypes
     from ctypes import wintypes
     u = ctypes.windll.user32
     u.GetClassLongPtrW.restype = ctypes.c_size_t
     u.GetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
-    u.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_size_t]
-    GCL_STYLE = -26
-    names = ctypes.create_unicode_buffer(256)
-    for label, hwnd in (("wrapper", int(app.wm_frame(), 16)), ("toplevel", app.winfo_id()), ("child", app.stack.winfo_id())):
-        u.GetClassNameW(hwnd, names, 256)
-        print(label, names.value, hex(u.GetClassLongPtrW(hwnd, GCL_STYLE)), flush=True)
-    for hwnd in (int(app.wm_frame(), 16), app.winfo_id(), app.stack.winfo_id()):
-        st = u.GetClassLongPtrW(hwnd, GCL_STYLE)
-        u.SetClassLongPtrW(hwnd, GCL_STYLE, st & ~0x3)  # drop CS_VREDRAW | CS_HREDRAW
-    drag("NO-REDRAW Duplicates")
+    print("class styles now:", hex(u.GetClassLongPtrW(int(app.wm_frame(), 16), -26)), hex(u.GetClassLongPtrW(app.winfo_id(), -26)), flush=True)
+    tidy.RESIZE_SETTLE_MS = 0
+    app.show_home(); app.update()
+    drag("LIVE Home")
     app.show_tab(0); app.update()
-    drag("NO-REDRAW Rename Stacked")
-    app.set_layout("columns"); app.update()
-    drag("NO-REDRAW Rename Columns")
+    drag("LIVE Rename Columns")
+    app.set_layout("stacked"); app.update()
+    drag("LIVE Rename Stacked")
+    # does anything stay stale on screen? grab, force Windows to repaint everything, grab again
+    from PIL import ImageGrab, ImageChops
+    u.RedrawWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+    for mode in (0, 120):
+        tidy.RESIZE_SETTLE_MS = mode
+        for page in ("home", 0, 3):
+            app.show_home() if page == "home" else app.show_tab(page)
+            for w, h in ((990, 700), (720, 540), (1000, 690), (760, 600)):
+                for k in range(8):  # drag toward the size
+                    settle(w - (7 - k) * 11, h - (7 - k) * 6)
+                time.sleep(0.3); app.update(); time.sleep(0.2); app.update()
+                box = (app.winfo_rootx(), app.winfo_rooty(), app.winfo_rootx() + app.winfo_width(), app.winfo_rooty() + app.winfo_height())
+                a = ImageGrab.grab(bbox=box)
+                u.RedrawWindow(int(app.wm_frame(), 16), None, None, 0x1 | 0x80 | 0x100 | 0x4)  # INVALIDATE|ALLCHILDREN|UPDATENOW|ERASE
+                app.update(); time.sleep(0.3); app.update()
+                b = ImageGrab.grab(bbox=box)
+                d = ImageChops.difference(a.convert("RGB"), b.convert("RGB")).getbbox()
+                print(f"stale check settle={mode} page={page} size={w}x{h}: {'OK' if d is None else 'DIFF ' + str(d)}", flush=True)
 app.destroy()

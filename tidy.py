@@ -3216,6 +3216,27 @@ def update_settings(settings, change):
 RESIZE_SETTLE_MS = 120  # how long the window edge has to rest before tidy lays itself out at the new size
 
 
+def stop_full_repaints(window):
+    """Windows only. Tk's window classes ask Windows to repaint every widget whenever a window changes
+    size, even widgets that didn't move, so each step of dragging the window edge repainted all of tidy.
+    Tk already redraws the widgets whose size changes, so tidy turns that off (once, for its window classes)."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        user32.GetClassLongPtrW.restype = ctypes.c_size_t
+        user32.GetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_size_t]
+        GCL_STYLE, CS_VREDRAW, CS_HREDRAW = -26, 0x1, 0x2
+        for hwnd in (int(window.wm_frame(), 16), window.winfo_id()):  # the frame class and the widget class
+            style = user32.GetClassLongPtrW(hwnd, GCL_STYLE)
+            user32.SetClassLongPtrW(hwnd, GCL_STYLE, style & ~(CS_VREDRAW | CS_HREDRAW))
+    except Exception:
+        pass
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -3550,6 +3571,7 @@ class App(tk.Tk):
         if self._fit_job:
             self.after_cancel(self._fit_job)
         if not self.body.place_info().get("width"):  # the first time the window shows: fill it right away
+            stop_full_repaints(self)
             self.fit_body()
         else:
             self._fit_job = self.after(RESIZE_SETTLE_MS, self.fit_body)

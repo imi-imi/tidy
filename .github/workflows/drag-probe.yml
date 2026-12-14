@@ -12,6 +12,7 @@ jobs:
         with: {ref: main, path: base}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
+      - run: pip install pillow
       - name: Before (main)
         run: python .github/probe/drag_probe.py base
       - name: After (this branch)
