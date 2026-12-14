@@ -37,18 +37,27 @@ def sweep(app, label, steps=40):
     times.sort()
     print(f"{label:34s} median {times[len(times)//2]:6.1f}  p90 {times[int(len(times)*.9)]:6.1f}  total {sum(times):7.0f} ms", flush=True)
 
-# 0. an empty Tk window, for comparison
+def grid_of(root, make, label):
+    root.geometry("1000x700+0+0")
+    f = ttk.Frame(root); f.pack(fill="both", expand=True)
+    for i in range(120):
+        make(f).grid(row=i // 10, column=i % 10, sticky="nsew", padx=2, pady=2)
+    for c in range(10): f.columnconfigure(c, weight=1)
+    for r in range(12): f.rowconfigure(r, weight=1)
+    root.update(); sweep(root, label)
+    root.destroy()
+
 root = tk.Tk(); print("screen", root.winfo_screenwidth(), root.winfo_screenheight()); root.geometry("1000x700+0+0"); root.update()
 sweep(root, "Empty window")
 root.destroy()
-# 0b. a window with 120 plain ttk buttons
-root = tk.Tk(); root.geometry("1000x700+0+0")
-f = ttk.Frame(root); f.pack(fill="both", expand=True)
-for i in range(120):
-    ttk.Button(f, text=f"b{i}").grid(row=i // 10, column=i % 10, sticky="nsew")
-for c in range(10): f.columnconfigure(c, weight=1)
-root.update(); sweep(root, "120 plain buttons")
-root.destroy()
+grid_of(tk.Tk(), lambda f: ttk.Button(f, text="b"), "120 plain ttk buttons")
+grid_of(tk.Tk(), lambda f: tk.Frame(f, bg="#283244"), "120 plain tk frames")
+root = tk.Tk(); tidy.setup_theme(root); tidy.set_theme(root, "dark")
+grid_of(root, lambda f: ttk.Button(f, text="b"), "120 rounded tidy buttons")
+root = tk.Tk(); tidy.setup_theme(root); tidy.set_theme(root, "dark")
+grid_of(root, lambda f: ttk.Frame(f, style="Card.TFrame"), "120 rounded tidy cards")
+root = tk.Tk(); tidy.setup_theme(root); tidy.set_theme(root, "dark")
+grid_of(root, lambda f: ttk.Frame(f), "120 flat ttk frames")
 
 files = tempfile.mkdtemp()
 paths = []
@@ -65,6 +74,12 @@ sweep(app, "tidy Rename Files, Columns")
 app.set_layout("stacked"); app.update()
 sweep(app, "tidy Rename Files, Stacked")
 app.set_layout("columns"); app.update()
+app.show_home(); app.update()
+for p in app.tabs: p.place_forget()
+app.update()
+sweep(app, "tidy Home, tool pages unmapped")
+app.stack.unbind("<Configure>")
+sweep(app, "tidy Home, page frozen (no relayout)")
 app.stack.pack_forget(); app.update()
 sweep(app, "tidy header+bottom only")
 app.destroy()
