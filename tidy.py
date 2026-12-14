@@ -1417,7 +1417,7 @@ def set_theme(root, mode):
     s.map("Card.TLabel", foreground=[("disabled", C["muted"])], background=[("disabled", C["card"])])
     s.configure("Line.TFrame", background=C["border"])
     s.configure("Muted.TLabel", background=C["bg"], foreground=C["muted"], font=(F, pt(9)))
-    s.configure("Done.TLabel", background=C["bg"], foreground=C["yellow"], font=(F, pt(9), "bold"))
+    s.configure("Done.TLabel", background=C["bg"], foreground=C["green"], font=(F, pt(9), "bold"))
     s.configure("Title.TLabel", background=C["bg"], foreground=C["text"], font=(F, pt(18), "bold"))
     s.configure("Sub.TLabel", background=C["bg"], foreground=C["muted"], font=(F, pt(10)))
     s.configure("Section.TLabel", background=C["bg"], foreground=C["text"], font=(F, pt(13), "bold"))
@@ -1504,6 +1504,17 @@ def style_tree(tree):
 
 
 # ---------------------------------------------------------------- shared widgets
+def wrap_to_width(label):
+    """Wrap a label's text at its real width, so a narrower window gets more lines instead of cut-off words.
+    The label must be stretched across its space (fill="x" or sticky="we"); its wraplength is only the start."""
+    def fit(e):
+        want = e.width - 8  # a little less than the width: the label keeps a few pixels around its text
+        if want > 20 and abs(int(str(label.cget("wraplength")) or 0) - want) > 2:
+            label.configure(wraplength=want)
+    label.bind("<Configure>", fit, add="+")
+    return label
+
+
 def card(parent, title=None, hint=None, **pack):
     """A rounded-feel panel. Returns the inner frame to put widgets in."""
     outer = ttk.Frame(parent, style="Card.TFrame", padding=(16, 12))
@@ -1516,6 +1527,29 @@ def card(parent, title=None, hint=None, **pack):
             ttk.Label(head, text=hint, style="CardHint.TLabel").pack(side="left", padx=10)
     inner = ttk.Frame(outer, style="CardIn.TFrame")
     inner.pack(fill="both", expand=True)
+    return inner
+
+
+def popup_panel(win, expand=False):
+    """The rounded panel a borderless popup is drawn on. Returns the frame to put its content in.
+    Windows: a rounded image whose corners are a key color the window makes see-through.
+    Mac: images don't show on a see-through window, so the panel is a drawn rounded shape instead."""
+    if not IS_MAC:
+        panel = ttk.Frame(win, style="Popup.TFrame", padding=7)
+        panel.pack(fill="both", expand=expand)
+        return panel
+    cv = tk.Canvas(win, bg="systemTransparent", highlightthickness=0, bd=0)
+    cv.pack(fill="both", expand=expand)
+    inner = ttk.Frame(cv, style="CardIn.TFrame")
+    inner.pack(fill="both", expand=True, padx=7, pady=7)
+
+    def draw(_e=None):
+        w, h, r = cv.winfo_width() - 1, cv.winfo_height() - 1, 20  # a smoothed 20 looks like a 10px corner
+        pts = [r, 0, w - r, 0, w, 0, w, r, w, h - r, w, h, w - r, h, r, h, 0, h, 0, h - r, 0, r, 0, 0]
+        cv.delete("panel")
+        cv.create_polygon(pts, smooth=True, fill=C["card"], outline=C["border"], tags="panel")
+
+    cv.bind("<Configure>", draw)
     return inner
 
 
@@ -1561,8 +1595,7 @@ class PopupMenu(tk.Toplevel):
         except tk.TclError:
             pass
         F = anchor.winfo_toplevel().F
-        panel = ttk.Frame(self, style="Popup.TFrame", padding=7)
-        panel.pack(fill="both")
+        panel = popup_panel(self)
         box = tk.Frame(panel, bg=C["card"])
         box.pack(fill="both")
 
@@ -1813,8 +1846,9 @@ class RuleBox:
                 row_widgets = [lab, w]
                 if notes.get(key):  # a short note right under its own box
                     r += 1
-                    note = ttk.Label(where, text=notes[key], style="CardHint.TLabel", justify="left", wraplength=300)
-                    note.grid(row=r, column=0, columnspan=2, sticky="w", pady=(0, 4))
+                    note = wrap_to_width(ttk.Label(where, text=notes[key], style="CardHint.TLabel", justify="left",
+                                                   wraplength=300))
+                    note.grid(row=r, column=0, columnspan=2, sticky="we", pady=(0, 4))
                     row_widgets.append(note)
                 if key == "types":
                     made["types_row"] = row_widgets  # shown only in the 3D Art Workflow (or once it's set)
@@ -1854,8 +1888,8 @@ class RuleBox:
                 date_row[1].grid(row=r, column=1, sticky="w", pady=(8, 3))
                 r += 1
             if hint:
-                ttk.Label(body, text=hint, style="CardHint.TLabel", wraplength=300, justify="left").grid(
-                    row=r, column=0, columnspan=2, sticky="w", pady=(8, 0))
+                wrap_to_width(ttk.Label(body, text=hint, style="CardHint.TLabel", wraplength=300, justify="left")).grid(
+                    row=r, column=0, columnspan=2, sticky="we", pady=(8, 0))
             weights = {1: 1}
         else:
             # groups side by side with a thin line between them
@@ -1872,8 +1906,8 @@ class RuleBox:
             span = c
             r = 1
             for text in [hint] if hint else []:
-                ttk.Label(body, text=text, style="CardHint.TLabel", justify="left", wraplength=820).grid(
-                    row=r, column=0, columnspan=span, sticky="w", pady=(6, 0))
+                wrap_to_width(ttk.Label(body, text=text, style="CardHint.TLabel", justify="left", wraplength=820)).grid(
+                    row=r, column=0, columnspan=span, sticky="we", pady=(6, 0))
                 r += 1
             if date_row:
                 dr = ttk.Frame(body, style="CardIn.TFrame")
@@ -2280,8 +2314,7 @@ class UpdateDialog(tk.Toplevel):
                 self.configure(bg="systemTransparent")
         except tk.TclError:
             pass
-        panel = ttk.Frame(self, style="Popup.TFrame", padding=7)
-        panel.pack(fill="both", expand=True)
+        panel = popup_panel(self, expand=True)
         body = ttk.Frame(panel, style="CardIn.TFrame", padding=(24, 20))
         body.pack(fill="both", expand=True)
         ttk.Label(body, text="⬆  New version", style="Badge.TLabel").pack(anchor="w")
@@ -2412,6 +2445,7 @@ class UpdateDialog(tk.Toplevel):
             self.busy = False
             self.prog_text.configure(text=f"tidy {self.version} is installed. Close tidy and open it again to use it.")
             return
+        self.app.save_window()
         self.app.destroy()
 
     def skip(self):
@@ -3119,8 +3153,8 @@ class DuplicateOptions:
                     pady=(0, 4) if columns else 0)
             hint = ("Which copy stays: the one without \"copy\" or \"(1)\" in its name, then the oldest. "
                     "Double-click a file in the list to keep that one instead.")
-            ttk.Label(body, text=hint, style="CardHint.TLabel", wraplength=300 if columns else 820,
-                      justify="left").pack(anchor="w", fill="x", pady=(8, 0))
+            wrap_to_width(ttk.Label(body, text=hint, style="CardHint.TLabel", wraplength=300 if columns else 820,
+                                    justify="left")).pack(anchor="w", fill="x", pady=(8, 0))
             self.cards[columns] = {"outer": body.master}
 
     def layout(self, columns):
@@ -3316,7 +3350,7 @@ class HomePage(ttk.Frame):
             inner.pack(fill="both", expand=True)
             title = ttk.Label(inner, text=name, style="CardTitle.TLabel")
             title.pack(anchor="w")
-            desc = ttk.Label(inner, text=what, style="CardHint.TLabel", wraplength=200, justify="left")
+            desc = wrap_to_width(ttk.Label(inner, text=what, style="CardHint.TLabel", wraplength=200, justify="left"))
             desc.pack(anchor="w", fill="x", pady=(4, 12))
             ttk.Button(inner, text="Open", width=8, takefocus=False,
                        style="CardAccent.TButton" if i == 0 else "Card.TButton",
@@ -3447,6 +3481,114 @@ def update_settings(settings, change):
     settings.update(fresh)
 
 
+# ---------------------------------------------------------------- window size and place
+WINDOW_MIN = (960, 720)      # everything still fits at this size
+WINDOW_DEFAULT = (1000, 760)  # the first time tidy opens; after that it opens the way you left it
+
+
+def _windows_screen_areas():
+    """Every screen's usable area (without the taskbar) on Windows, the main screen first."""
+    import ctypes
+    from ctypes import wintypes
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    user32 = ctypes.windll.user32
+    user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MONITORINFO)]
+    proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, ctypes.c_void_p, ctypes.c_void_p,
+                                   ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+    areas = []
+
+    def each(mon, _dc, _rect, _data):
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if user32.GetMonitorInfoW(mon, ctypes.byref(info)):
+            r = info.rcWork
+            area = (r.left, r.top, r.right - r.left, r.bottom - r.top)
+            areas.insert(0, area) if info.dwFlags & 1 else areas.append(area)  # 1 = the main screen
+        return True
+
+    callback = proc_type(each)
+    user32.EnumDisplayMonitors.argtypes = [ctypes.c_void_p, ctypes.c_void_p, proc_type, wintypes.LPARAM]
+    user32.EnumDisplayMonitors(None, None, callback, 0)
+    return areas
+
+
+def _mac_screen_areas():
+    """Every display on a Mac in points, the main one first, without the menu bar at the top."""
+    import ctypes
+
+    class CGRect(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double),
+                    ("w", ctypes.c_double), ("h", ctypes.c_double)]
+
+    cg = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    cg.CGMainDisplayID.restype = ctypes.c_uint32
+    cg.CGDisplayBounds.restype = CGRect
+    cg.CGDisplayBounds.argtypes = [ctypes.c_uint32]
+    ids, n = (ctypes.c_uint32 * 16)(), ctypes.c_uint32()
+    if cg.CGGetActiveDisplayList(16, ids, ctypes.byref(n)):
+        return []
+    main, areas = cg.CGMainDisplayID(), []
+    for d in ids[:n.value]:
+        b = cg.CGDisplayBounds(d)
+        area = (int(b.x), int(b.y) + 25, int(b.w), int(b.h) - 25)
+        areas.insert(0, area) if d == main else areas.append(area)
+    return areas
+
+
+def screen_areas(root):
+    """The usable area (x, y, width, height) of every screen, in the units tidy's window uses, main screen first.
+    If the screens can't be read, just the main screen."""
+    try:
+        areas = _windows_screen_areas() if os.name == "nt" else _mac_screen_areas() if IS_MAC else []
+        areas = [a for a in areas if a[2] > 0 and a[3] > 0]
+        if areas:
+            return areas
+    except Exception:
+        pass
+    return [(0, 0, root.winfo_screenwidth(), root.winfo_screenheight())]
+
+
+def place_window(saved, areas, frame=(0, 40)):
+    """Where tidy's window opens and how big: (width, height, x, y).
+    saved: {"w", "h", "x", "y"} from last time, or nothing. areas: from screen_areas().
+    frame: the room the title bar and borders take beside the size (Windows counts only the inside).
+    The window always ends up on a screen that's connected now, fully visible, and no bigger than that screen."""
+    fw, fh = frame
+
+    def fit(w, h, area):  # no bigger than the screen (on a small screen, even below WINDOW_MIN)
+        return max(1, min(w, area[2] - fw)), max(1, min(h, area[3] - fh))
+
+    def centred(w, h, area):
+        ax, ay, aw, ah = area
+        w, h = fit(w, h, area)
+        return w, h, ax + max(0, (aw - w - fw) // 2), ay + max(0, (ah - h - fh) // 3)
+
+    try:
+        w, h, x, y = (int(saved[k]) for k in ("w", "h", "x", "y"))
+    except (TypeError, KeyError, ValueError):
+        return centred(*WINDOW_DEFAULT, areas[0])
+    w, h = max(w, WINDOW_MIN[0]), max(h, WINDOW_MIN[1])
+
+    # the screen holding the most of the window's top strip (where you grab it); none = that screen is gone
+    def overlap(area):
+        ax, ay, aw, ah = area
+        across = min(x + w, ax + aw) - max(x, ax)
+        return across if across > 0 and ay - 10 <= y < ay + ah - 40 else 0
+
+    best = max(areas, key=overlap)
+    if overlap(best) < 100:
+        return centred(w, h, areas[0])
+    w, h = fit(w, h, best)
+    ax, ay, aw, ah = best
+    x = max(ax, min(x, ax + aw - w - fw))  # slide it back if part of it hangs off the screen
+    y = max(ay, min(y, ay + ah - h - fh))
+    return w, h, x, y
+
+
 # ---------------------------------------------------------------- main window
 class App(tk.Tk):
     def __init__(self):
@@ -3456,7 +3598,7 @@ class App(tk.Tk):
         TEXT["screen"] = windows_scale_ratio()  # 100% = the size Windows recommends for this screen
         self.text_size = text_percent(self.settings.get("text_size", DEFAULT_TEXT_PERCENT))
         set_text_percent(self.text_size)
-        self.fit_window_to_text(first=True)
+        self.restore_window()
         setup_theme(self)
         self.view = self.settings.get("view", "system")
         if self.view not in ("system", "light", "grey", "dark"):  # e.g. a theme from a newer tidy
@@ -3625,6 +3767,7 @@ class App(tk.Tk):
         if rules != self.settings.get("last_rules"):
             changes["last_preset"] = None
         update_settings(self.settings, lambda s: s.update(changes))
+        self.save_window()
         self.destroy()
 
     # ---- workflows
@@ -3728,12 +3871,61 @@ class App(tk.Tk):
     def mark_view(self):
         self.theme_btn.configure(image=self.round_imgs["ico_" + self.view])
 
-    def fit_window_to_text(self, first=False):
-        """The window's starting size (the same at every text size; only the text grows)."""
-        sw, sh = self.winfo_screenwidth() - 40, self.winfo_screenheight() - 90
-        self.minsize(min(960, sw), min(720, sh))
-        if first:
-            self.geometry(f"{min(1120, sw)}x{min(940, sh)}")
+    # ---- window size and place: opens the way you left it (WINDOW_DEFAULT the first time)
+    def restore_window(self):
+        areas = screen_areas(self)
+        main = areas[0]
+        self.minsize(min(WINDOW_MIN[0], main[2]), min(WINDOW_MIN[1], main[3] - 40))
+        saved = self.settings.get("window")
+        w, h, x, y = place_window(saved, areas)
+        self.geometry(f"{w}x{h}+{x}+{y}")
+        self._normal_size = (w, h, x, y)
+        # maximized last time: maximize again (its normal size is kept for when you un-maximize). Not on a Mac,
+        # where zooming a window as it opens leaves Tk unsure of its state; there it opens at its normal size.
+        if isinstance(saved, dict) and saved.get("maximized") and not IS_MAC:
+            self.set_maximized()
+        # note the size whenever the window itself changes (not while maximized). Its own tag, because
+        # a binding on the window would also run for every widget inside it on each step of a resize.
+        self.bindtags(("TidyWindow",) + self.bindtags())
+        self.bind_class("TidyWindow", "<Configure>", lambda _e: self._note_window())
+
+    def is_maximized(self):
+        try:
+            if self.state() == "zoomed":
+                return True
+            return not IS_MAC and os.name != "nt" and bool(int(self.attributes("-zoomed")))
+        except (tk.TclError, ValueError):
+            return False
+
+    def is_fullscreen(self):
+        try:
+            return bool(int(self.attributes("-fullscreen")))
+        except (tk.TclError, ValueError):
+            return False
+
+    def set_maximized(self):
+        try:
+            if os.name == "nt" or IS_MAC:
+                self.state("zoomed")
+            else:
+                self.attributes("-zoomed", True)
+        except tk.TclError:
+            pass
+
+    def _note_window(self):
+        if self.state() != "normal" or self.is_maximized() or self.is_fullscreen():
+            return
+        m = re.match(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", self.geometry())
+        if m:
+            self._normal_size = tuple(int(v) for v in m.groups())
+
+    def save_window(self):
+        """Remember the window's size and place for next time (its normal size, even if it's maximized now)."""
+        self._note_window()
+        w, h, x, y = self._normal_size
+        maximized = self.is_maximized() or self.is_fullscreen()
+        update_settings(self.settings, lambda s: s.update(window={"w": w, "h": h, "x": x, "y": y,
+                                                                 "maximized": maximized}))
 
     def show_text_menu(self):
         PopupMenu(self.text_btn, [("TEXT SIZE", None, None)], width=pt(10) * 26,
