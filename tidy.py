@@ -3397,10 +3397,23 @@ class App(tk.Tk):
 
     def _click_anywhere(self, e):
         held = self.grab_current()
-        if IS_MAC and isinstance(held, Dialog):  # a click on tidy while a dialog waits: show the dialog again
+        if IS_MAC and held is not None and held is not self:
+            # Frozen without a spinning wheel = some window holds every click. Never let that be a window
+            # you can't see: a click on tidy brings the waiting dialog back in front, and a hold left by a
+            # window that's gone or hidden is let go, so the click goes through.
             path, clicked = str(held), str(e.widget)
             if not (clicked == path or clicked.startswith(path + ".")):
-                self.after_idle(held.to_front)
+                try:
+                    seen = held.winfo_exists() and held.winfo_viewable()
+                except tk.TclError:
+                    seen = False
+                if isinstance(held, Dialog) and seen:
+                    self.after_idle(held.to_front)
+                else:
+                    try:
+                        held.grab_release()
+                    except tk.TclError:
+                        pass
             return
         if not self._outside:
             return
