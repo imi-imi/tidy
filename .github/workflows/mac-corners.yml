@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        which: [before, after]
+        which: [after]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,5 +22,5 @@ jobs:
       - run: |
           SET="$HOME/Library/Application Support/tidy"; mkdir -p "$SET"
           echo '{"workflow": "general", "check_updates": false}' > "$SET/settings.json"
-          mkdir -p /tmp/o && python probe/corners.py /tmp/o ${{ matrix.which }}
+          mkdir -p /tmp/o && python probe/variants.py /tmp/o
         timeout-minutes: 6
