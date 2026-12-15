@@ -3599,6 +3599,11 @@ class DuplicateOptions:
                     "Double-click a file in the list to keep that one instead.")
             wrap_to_width(ttk.Label(body, text=hint, style="CardHint.TLabel", wraplength=300 if columns else 820,
                                     justify="left")).pack(anchor="w", fill="x", pady=(8, 0))
+            # its own line, so people spot that a file can come off the list (like in the other tools)
+            wrap_to_width(ttk.Label(body, text="Right-click a file, or press Delete, to take it off the list. "
+                                               "It stays where it is.",
+                                    style="CardHint.TLabel", wraplength=300 if columns else 820,
+                                    justify="left")).pack(anchor="w", fill="x", pady=(6, 0))
             self.cards[columns] = {"outer": body.master}
 
     def layout(self, columns):

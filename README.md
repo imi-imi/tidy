@@ -13,7 +13,7 @@
 
 | Light · Rename Files · 3D Art | Deep Slate · Find Duplicates | Dark · Create Folders · Video & VFX |
 |---|---|---|
-| ![tidy in light mode, renaming 3D files with a prefix per file type](assets/screenshot_light.png) | ![tidy in Deep Slate mode, finding duplicate files](assets/screenshot_slate.png) | ![tidy in dark mode, sorting shot files into folders](assets/screenshot_dark.png) |
+| ![tidy in light mode, renaming 3D files with a prefix per file type](assets/screenshot_light.png) | ![tidy in Deep Slate mode, finding duplicate files, with the right-click menu open](assets/screenshot_slate.png) | ![tidy in dark mode, sorting shot files into folders](assets/screenshot_dark.png) |
 
 ## What it does
 
