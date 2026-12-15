@@ -11,9 +11,9 @@
 
 **Mac:** open the dmg and drag tidy into Applications. The first time, your Mac blocks it because tidy isn't registered with Apple; [here's how to open it](docs/GUIDE.md#mac).
 
-| Light | Deep Slate | Dark |
+| Light · Rename Files · 3D Art | Deep Slate · Find Duplicates | Dark · Create Folders · Video & VFX |
 |---|---|---|
-| ![tidy in light mode](assets/screenshot_light.png) | ![tidy in Deep Slate mode](assets/screenshot_slate.png) | ![tidy in dark mode](assets/screenshot_dark.png) |
+| ![tidy in light mode, renaming 3D files with a prefix per file type](assets/screenshot_light.png) | ![tidy in Deep Slate mode, finding duplicate files](assets/screenshot_slate.png) | ![tidy in dark mode, sorting shot files into folders](assets/screenshot_dark.png) |
 
 ## What it does
 
