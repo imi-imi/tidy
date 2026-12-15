@@ -1129,6 +1129,61 @@ class SafeCancelTests(unittest.TestCase):
         self.assertEqual(tidy.read_duplicates(tidy.same_size_groups(paths), stop=stop), [])
 
 
+class DuplicateMatchTests(unittest.TestCase):
+    """Find copies by: Same contents (exact), name, size, date taken, and any mix of them."""
+    setUp = DuplicateTests.setUp
+    make = DuplicateTests.make
+
+    def test_same_size_alone_never_counts_by_default(self):
+        """Two different photos of the same size are not copies unless Same size is the only thing ticked."""
+        a = self.make("IMG_1.jpg", os.urandom(90_000))
+        b = self.make("IMG_2.jpg", os.urandom(90_000))
+        self.assertEqual(tidy.find_duplicates([a, b]), [])
+        (_k, group), = tidy.find_duplicates([a, b], by=("size",))
+        self.assertEqual(sorted(group), sorted([a, b]))
+
+    def test_match_by_name(self):
+        a = self.make("Photos/IMG_0042.jpg", b"one", age=5)
+        b = self.make("Downloads/IMG_0042 (1).JPG", b"different contents", age=1)
+        c = self.make("Downloads/IMG_0042.CR2", b"raw")  # a RAW and its JPEG aren't copies of each other
+        self.make("Other.jpg", b"one")
+        (_k, group), = tidy.find_duplicates([a, b, c], by=("name",))
+        self.assertEqual(group, [a, b])  # the one without (1) stays
+        self.assertEqual(tidy.name_key(b), "img_0042.jpg")
+        self.assertEqual(tidy.name_key(self.make("Rock_Albedo copy.png", b"x")), "rock_albedo.png")
+
+    def test_ticks_combine(self):
+        """Every ticked box must match: same name AND same contents leaves out a same-named different file."""
+        a = self.make("A/Barrel.fbx", b"mesh")
+        b = self.make("B/Barrel.fbx", b"mesh")
+        c = self.make("C/Barrel.fbx", b"mesh but newer")
+        d = self.make("D/Crate.fbx", b"mesh")  # same contents, other name
+        e = self.make("E/Crate.fbx", b"mesh")
+        groups = tidy.find_duplicates([a, b, c, d, e], by=("contents", "name"))
+        self.assertEqual(sorted(sorted(g) for _k, g in groups), [sorted([a, b]), sorted([d, e])])
+        self.assertEqual(len({k for k, _g in groups}), 2)  # each group has its own key
+        same_name_size = tidy.find_duplicates([a, b, c], by=("name", "size"))
+        self.assertEqual([sorted(g) for _k, g in same_name_size], [sorted([a, b])])
+
+    def test_match_by_date_taken(self):
+        tidy._taken_cache.clear()
+        jpeg = DateTakenTests.jpeg
+        writer = type("W", (), {"write": lambda _s, n, data: self.make(n, data)})()
+        a = jpeg(writer, "IMG_1.jpg", exif_block())
+        b = jpeg(writer, "edited/IMG_1_edit.jpg", exif_block() + b"edited pixels")
+        c = jpeg(writer, "IMG_2.jpg", exif_block(taken="2024:07:21 18:30:06"))
+        d = self.make("no_date.jpg", b"no exif here")
+        e = self.make("no_date2.jpg", b"no exif here")  # no date taken: left out, even if identical
+        (_k, group), = tidy.find_duplicates([a, b, c, d, e], by=("taken",))
+        self.assertEqual(sorted(group), sorted([a, b]))
+
+    def test_clean_match(self):
+        self.assertEqual(tidy.clean_match([]), ("contents",))
+        self.assertEqual(tidy.clean_match(["taken", "bogus", "name"]), ("name", "taken"))
+        a, b = self.make("x.bin", b"1234"), self.make("y.bin", b"1234")
+        self.assertEqual(tidy.scan_size(tidy.match_groups([a, b], ("contents", "taken"))), (0, 0))
+
+
 class WindowPlaceTests(unittest.TestCase):
     """Where the window opens: the way it was left, but always fully on a screen that's connected now."""
     SCREEN = [(0, 0, 1920, 1040)]  # a 1080p screen without its taskbar
