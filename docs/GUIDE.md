@@ -83,11 +83,18 @@ Sort loose files into folders based on their names.
 
 Find copies of the same file and clear out the extras. The tab is called **Duplicates**.
 
-- **Same contents, any name:** tidy compares what's inside the files, so `Barrel.fbx` and `Exports/Barrel_final.fbx` match if they're the same file. Files that only have similar names (like different versions) never match. Empty files are left out.
+- **Find copies by:** tick what files must share to count as copies. Tick more than one and they must share all of them.
+  - **Same contents** (the default, and the safe one): tidy compares what's inside the files byte for byte, so `Barrel.fbx` and `Exports/Barrel_final.fbx` match if they're the same file. Two different photos never match, even if they're the same size.
+  - **Same name:** `IMG_0042.jpg` and `IMG_0042 (1).jpg` match, whatever is inside them. Upper and lower case don't matter, but the file type does, so a photo's RAW and JPEG are never treated as copies.
+  - **Same size:** quick, but different files can be the same size by chance.
+  - **Same date taken:** photos taken in the same second, from the photo's own info (Exif). Catches an edited or re-saved copy of a photo. Files without a date taken are left out.
+  - Without Same contents, tidy shows a yellow note: the files may not be exact copies, so check them before cleaning up.
+- **Look before you clean up:** right-click a file and pick **Open** to see it, or **Show in File Explorer** (Mac: **Show in Finder**) to see where it is. This works in every tool's list.
+- Empty files are left out.
 - **Subfolders** are included by default, since copies often hide in other folders.
 - **Which copy stays:** the one without "copy" or "(1)" in its name, then the oldest. Double-click any file in the list to keep that one instead.
 - **Where the extras go:** the **Recycle Bin** (Mac: **Trash**), where you can put them back, or one **Duplicates** folder in the folder you scanned, which **Undo** can move back. USB sticks and network drives have no Recycle Bin, so use the Duplicates folder there.
-- Big folders are checked in the background: tidy only reads files that have the same size, so it stays quick.
+- Big folders are checked in the background: with Same contents, tidy only reads files that have the same size, so it stays quick.
 
 ## Workflows
 
