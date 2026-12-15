@@ -86,7 +86,6 @@ Find copies of the same file and clear out the extras. The tab is called **Dupli
 - **Same contents, any name:** tidy compares what's inside the files, so `Barrel.fbx` and `Exports/Barrel_final.fbx` match if they're the same file. Files that only have similar names (like different versions) never match. Empty files are left out.
 - **Subfolders** are included by default, since copies often hide in other folders.
 - **Which copy stays:** the one without "copy" or "(1)" in its name, then the oldest. Double-click any file in the list to keep that one instead.
-- **Take a file off the list:** right-click it (or select it and press Delete) and pick **Remove from list**. It stays where it is and is left out of the clean-up.
 - **Where the extras go:** the **Recycle Bin** (Mac: **Trash**), where you can put them back, or one **Duplicates** folder in the folder you scanned, which **Undo** can move back. USB sticks and network drives have no Recycle Bin, so use the Duplicates folder there.
 - Big folders are checked in the background: tidy only reads files that have the same size, so it stays quick.
 
