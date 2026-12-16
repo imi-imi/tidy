@@ -60,10 +60,12 @@ The Rename box has three groups: **Add to the name**, **Find & replace** and **R
   - **Date created:** when the file arrived on this computer. Copying or downloading resets it, so it's often the copy date.
   - **Today:** today's date for every file.
   - With Date taken, the line under the preview says how many files have no date taken (videos, screenshots, edited exports), so you know which ones used their date modified.
-- **Frame numbers** in image sequences stay at the end: `plate.1001.exr` + `_v001` = `plate_v001.1001.exr`.
+- **Frame numbers** in image sequences stay at the end: `plate.1001.exr` + `_v001` = `plate_v001.1001.exr`. A frame number has 3 digits or more, so a decimal like the `.5` in `report 2.5.pdf` is just part of the name.
+- **Double endings** like `.tar.gz` count as one: `backup.tar.gz` + `_v1` = `backup_v1.tar.gz`.
 - **Live preview:** changes show in green before anything is touched.
 - **Name clash warning:** if a new name is already taken, the preview shows it in yellow with the real name it will get (like `Barrel (1).fbx`).
-- **Safe names:** characters Windows doesn't allow (like `: ? * /`) become `_`, so a rename never fails halfway.
+- **Names that swap or shift are fine:** a name that another file in the list is giving up is free. Renumbering `shot_001`, `shot_002`... or replacing `v1` with `v2` while a `v2` becomes `v3` just works, and Undo puts them all back.
+- **Safe names:** characters Windows doesn't allow (like `: ? * /`) become `_`, so a rename never fails halfway. A new name longer than 255 characters (the most Windows and Macs allow) shows in yellow as too long, and that file is skipped.
 
 ## Rename Folders
 
@@ -135,10 +137,11 @@ Each Workflow (except General) comes with one built-in starter, based on the mos
 
 - **Drag and drop:** drop files or folders onto the window to add them to the tab you're on.
 - **Undo Last Action** puts everything back: renamed and moved items get their old names and places, and copies go to the Recycle Bin (Mac: Trash), so you can still get one back if you changed it. On a drive with no Recycle Bin (USB sticks, network drives), a copy is removed only if it's still exactly the same as the original; one you changed stays put. A big Undo shows a progress bar and a **Cancel** button: Cancel stops between files, and pressing Undo again puts back the rest.
+- **Keyboard shortcuts** (Ctrl on Windows, Cmd on a Mac): **Ctrl+O** adds files (a folder in Rename Folders), **Ctrl+Enter** presses the tab's main button, **Ctrl+Z** is Undo Last Action (while you're typing in a box it's left alone), and **Esc** cancels a running job. **Ctrl +** and **Ctrl -** change the text size.
 - **Missing files:** files that were moved, renamed or deleted outside tidy show in red and are skipped.
 - The list clears after each run.
 - **Theme:** the icon button at the top right picks System, Light, Deep Slate or Dark. System follows your computer's setting. Your choice is remembered.
-- **Updates:** on launch tidy quietly checks GitHub for a newer version. If there is one, a window asks if you want it. **Update now** downloads it from tidy's GitHub release, checks it's the exact file published there, swaps it in for your copy and restarts tidy. Your presets and settings stay. If tidy can't change its own folder (for example it's in Program Files, or you're running it straight from the dmg on a Mac), you get **Download update** instead, which downloads tidy.exe (Windows) or tidy.dmg (Mac) for you to open. **Later** asks again next time, and **Skip this version** stops asking until the next one. A small "tidy X is out" link also stays at the bottom. Nothing shows if you're up to date or offline. To look yourself any time, click the blue **↻ Check for updates** link at the bottom right: it says "You're on the latest version", or opens the update window if there's a newer one (this works even with the launch check turned off).
+- **Updates:** on launch tidy quietly checks GitHub for a newer version. If there is one, a window asks if you want it. **Update now** downloads it from tidy's GitHub release, checks it's the exact file published there, swaps it in for your copy and restarts tidy. (If GitHub lists nothing to check the file against, you get **Download update** instead.) Your presets and settings stay. If tidy can't change its own folder (for example it's in Program Files, or you're running it straight from the dmg on a Mac), you get **Download update** instead, which downloads tidy.exe (Windows) or tidy.dmg (Mac) for you to open. **Later** asks again next time, and **Skip this version** stops asking until the next one. A small "tidy X is out" link also stays at the bottom. Nothing shows if you're up to date or offline. To look yourself any time, click the blue **↻ Check for updates** link at the bottom right: it says "You're on the latest version", or opens the update window if there's a newer one (this works even with the launch check turned off). To turn the launch check off or on, open **About** and use the **Check for updates when tidy opens** tick box.
 - **About** (top right) shows who made tidy and the version number.
 
 ## For developers
@@ -156,6 +159,8 @@ python tidy.py
 ```
 python -m unittest discover tests
 ```
+
+**Check every screen opens:** `python tidy.py --self-check` opens tidy, visits every page in every theme and both layouts, and closes again, without touching your settings. It prints nothing if all is well. GitHub runs it on every pull request against a freshly built `tidy.exe` and `tidy.app`.
 
 **Build the exe yourself:**
 

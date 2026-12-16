@@ -18,12 +18,12 @@ sys.path.insert(0, ROOT)
 try:
     import tkinter  # noqa: F401
 except ImportError:  # some Pythons come without tkinter; the logic tested here doesn't need it
-    for m in ("tkinter", "tkinter.font", "tkinter.ttk", "tkinter.filedialog", "tkinter.messagebox"):
+    for m in ("tkinter", "tkinter.font", "tkinter.ttk", "tkinter.filedialog"):
         sys.modules[m] = types.ModuleType(m)
     tk = sys.modules["tkinter"]
     tk.Tk = tk.Toplevel = object
     sys.modules["tkinter.ttk"].Frame = object
-    for sub in ("font", "ttk", "filedialog", "messagebox"):
+    for sub in ("font", "ttk", "filedialog"):
         setattr(tk, sub, sys.modules["tkinter." + sub])
 
 import tidy  # noqa: E402
@@ -109,13 +109,9 @@ class ClashTests(unittest.TestCase):
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-        self._showinfo = getattr(tidy.messagebox, "showinfo", None)
-        tidy.messagebox.showinfo = lambda *a, **k: None
 
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
-        if self._showinfo:
-            tidy.messagebox.showinfo = self._showinfo
 
     def check(self, files, moves, copying=False):
         p = lambda n: os.path.join(self.dir, *n.split("/"))
@@ -1233,3 +1229,155 @@ class WindowPlaceTests(unittest.TestCase):
     def test_left_of_the_main_screen(self):
         two = [(0, 0, 1920, 1040), (-1280, 100, 1280, 984)]
         self.assertEqual(tidy.place_window({"w": 1000, "h": 760, "x": -1200, "y": 150}, two), (1000, 760, -1200, 150))
+
+
+class RenameOrderTests(unittest.TestCase):
+    """Renames that hand names to each other (renumbering, find and replace on v1 -> v2 -> v3)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+
+    def p(self, name):
+        return os.path.join(self.dir, name)
+
+    def make(self, *names):
+        for n in names:
+            with open(self.p(n), "w") as f:
+                f.write(n)  # each file holds its first name, so the tests can tell who ended up where
+
+    def holds(self, name):
+        with open(self.p(name)) as f:
+            return f.read()
+
+    def test_a_name_being_given_up_is_free(self):
+        self.make("v1.txt", "v2.txt")
+        plan = [(self.p("v1.txt"), self.p("v2.txt")), (self.p("v2.txt"), self.p("v3.txt"))]
+        self.assertEqual(tidy.find_clashes(plan), {})
+        log, errors, stopped = tidy.run_plan(plan)
+        self.assertEqual((errors, stopped), ([], False))
+        self.assertEqual(sorted(os.listdir(self.dir)), ["v2.txt", "v3.txt"])
+        self.assertEqual((self.holds("v2.txt"), self.holds("v3.txt")), ("v1.txt", "v2.txt"))
+
+    def test_renumbering_files_that_already_have_numbers(self):
+        self.make("a.txt", "b.txt", "shot_001.txt")
+        r = rules(all="shot")
+        ordered, nums = tidy.numbering([self.p(n) for n in os.listdir(self.dir)], r)
+        plan = [(p, self.p(tidy.rename_file(os.path.basename(p), r, p, "taken", *nums[p]))) for p in ordered]
+        self.assertEqual(tidy.find_clashes(plan), {})
+        tidy.run_plan(plan)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["shot_001.txt", "shot_002.txt", "shot_003.txt"])
+        self.assertEqual(self.holds("shot_003.txt"), "shot_001.txt")
+
+    def test_a_long_chain_in_the_worst_order(self):
+        names = [f"f_{i:03d}.txt" for i in range(1, 301)]
+        self.make(*names)
+        plan = [(self.p(f"f_{i:03d}.txt"), self.p(f"f_{i + 1:03d}.txt")) for i in range(1, 301)]
+        log, errors, _stopped = tidy.run_plan(plan)
+        self.assertEqual((len(log), errors), (300, []))
+        self.assertEqual(self.holds("f_301.txt"), "f_300.txt")
+        self.assertFalse(os.path.exists(self.p("f_001.txt")))
+
+    def test_two_files_swap_names_and_undo_swaps_them_back(self):
+        self.make("a.txt", "b.txt")
+        plan = [(self.p("a.txt"), self.p("b.txt")), (self.p("b.txt"), self.p("a.txt"))]
+        self.assertEqual(tidy.find_clashes(plan), {})
+        log, errors, _stopped = tidy.run_plan(plan)
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(os.listdir(self.dir)), ["a.txt", "b.txt"])  # no temporary name left behind
+        self.assertEqual((self.holds("a.txt"), self.holds("b.txt")), ("b.txt", "a.txt"))
+        self.assertEqual(tidy.real_steps(log), 2)  # the hop isn't counted as an item
+        for start in ("a.txt", "b.txt"):  # the lists can follow each file to its new name
+            other = "b.txt" if start == "a.txt" else "a.txt"
+            self.assertEqual(tidy.remap_path(self.p(start), [(s, d) for s, d, _c in log]), self.p(other))
+        restored, left, errors, _stopped = tidy.undo_steps(log)
+        self.assertEqual((left, errors), ([], []))
+        self.assertEqual(sorted(os.listdir(self.dir)), ["a.txt", "b.txt"])
+        self.assertEqual((self.holds("a.txt"), self.holds("b.txt")), ("a.txt", "b.txt"))
+
+    def test_three_files_trade_names_in_a_circle(self):
+        self.make("a.txt", "b.txt", "c.txt", "d.txt")
+        plan = [(self.p("a.txt"), self.p("b.txt")), (self.p("b.txt"), self.p("c.txt")),
+                (self.p("c.txt"), self.p("a.txt")), (self.p("d.txt"), self.p("e.txt"))]
+        log, errors, _stopped = tidy.run_plan(plan)
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(os.listdir(self.dir)), ["a.txt", "b.txt", "c.txt", "e.txt"])
+        self.assertEqual([self.holds(n) for n in ("a.txt", "b.txt", "c.txt")], ["c.txt", "a.txt", "b.txt"])
+        tidy.undo_steps(log)
+        self.assertEqual([self.holds(n) for n in ("a.txt", "b.txt", "c.txt", "d.txt")],
+                         ["a.txt", "b.txt", "c.txt", "d.txt"])
+
+    def test_a_name_taken_by_a_file_that_stays_still_clashes(self):
+        self.make("a.txt", "b.txt")
+        plan = [(self.p("a.txt"), self.p("b.txt"))]
+        self.assertEqual(tidy.find_clashes(plan), {self.p("a.txt"): self.p("b (1).txt")})
+        tidy.run_plan(plan)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["b (1).txt", "b.txt"])
+
+    def test_two_files_wanting_one_freed_name(self):
+        self.make("a.txt", "b.txt", "c.txt")
+        plan = [(self.p("a.txt"), self.p("c.txt")), (self.p("b.txt"), self.p("c.txt")), (self.p("c.txt"), self.p("d.txt"))]
+        clashes = tidy.find_clashes(plan)
+        log, _errors, _stopped = tidy.run_plan(plan)
+        self.assertEqual(clashes, {self.p("b.txt"): self.p("c (1).txt")})
+        self.assertEqual({s: d for s, d, _c in log}[self.p("b.txt")], self.p("c (1).txt"))  # as the preview said
+
+    def test_copies_are_not_reordered(self):
+        self.make("a.txt", "b.txt")
+        out = os.path.join(self.dir, "out")
+        plan = [(self.p("a.txt"), os.path.join(out, "b.txt")), (self.p("b.txt"), os.path.join(out, "a.txt"))]
+        log, errors, _stopped = tidy.run_plan(plan, copying=True)
+        self.assertEqual(([s for s, _d, _c in log], errors), ([self.p("a.txt"), self.p("b.txt")], []))
+
+    def test_cancel_waits_until_no_file_is_under_a_temporary_name(self):
+        self.make("a.txt", "b.txt", "c.txt")
+        plan = [(self.p("a.txt"), self.p("b.txt")), (self.p("b.txt"), self.p("a.txt")), (self.p("c.txt"), self.p("d.txt"))]
+        calls = []
+
+        def stop():
+            calls.append(1)
+            return len(calls) > 1  # Cancel is pressed right after the first check
+
+        log, _errors, stopped = tidy.run_plan(plan, stop=stop)
+        self.assertTrue(stopped)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["a.txt", "b.txt", "c.txt"])  # swap finished, c untouched
+        self.assertEqual(self.holds("a.txt"), "b.txt")
+
+
+class NameShapeTests(unittest.TestCase):
+    def test_a_decimal_is_not_a_frame_number(self):
+        self.assertEqual(tidy.rename_file("report 2.5.pdf", rules(suf="_final")), "report 2.5_final.pdf")
+        self.assertEqual(tidy.rename_file("Screenshot at 17.12.03.jpeg", rules(pre="x_")), "x_Screenshot at 17.12.03.jpeg")
+
+    def test_frame_numbers_and_blender_numbers_still_stay_at_the_end(self):
+        self.assertEqual(tidy.rename_file("plate.1001.exr", rules(suf="_v001")), "plate_v001.1001.exr")
+        self.assertEqual(tidy.rename_file("Barrel.001.fbx", rules(suf="_v1")), "Barrel_v1.001.fbx")
+
+    def test_tar_gz_counts_as_one_extension(self):
+        self.assertEqual(tidy.rename_file("backup.tar.gz", rules(suf="_v1")), "backup_v1.tar.gz")
+        self.assertEqual(tidy.rename_file("Backup.TAR.GZ", rules(pre="old_")), "old_Backup.TAR.GZ")
+        self.assertEqual(tidy.split_ext(".tar.gz"), (".tar", ".gz"))  # a file named only ".tar.gz" keeps a name
+        self.assertEqual(tidy.split_ext("photo.jpg"), ("photo", ".jpg"))
+
+    def test_too_long_names(self):
+        self.assertFalse(tidy.too_long("a" * 251 + ".txt"))
+        self.assertTrue(tidy.too_long("a" * 252 + ".txt"))
+
+    def test_update_now_needs_a_checksum(self):
+        self.assertTrue(tidy.can_update_in_place("C:/tidy.exe", ("https://x", "ab12", 10)))
+        self.assertFalse(tidy.can_update_in_place("C:/tidy.exe", ("https://x", None, 10)))
+        self.assertFalse(tidy.can_update_in_place(None, ("https://x", "ab12", 10)))
+        self.assertFalse(tidy.can_update_in_place("C:/tidy.exe", None))
+
+
+class SelfCheckTests(unittest.TestCase):
+    def test_every_page_opens_in_every_theme_and_layout(self):
+        """Opens the real window, so it only runs where there's a screen (skipped on a server without one)."""
+        try:
+            root = tidy.tk.Tk()
+            root.destroy()
+        except Exception:
+            self.skipTest("no screen to open a window on")
+        real = tidy.settings_path
+        self.assertEqual(tidy.self_check(), 0)
+        self.assertIs(tidy.settings_path, real)  # your own settings file is back in use afterwards
