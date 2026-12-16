@@ -18,10 +18,10 @@
 ## What it does
 
 - **Rename** many files or folders at once: prefix, suffix, find and replace, and a prefix per file type
-- **Create Folders** from file names and sort the files into them
+- **Create Folders** from file names, dates or file types, and sort the files into them
 - **Find Duplicates:** copies of the same file, even with other names, go to the Recycle Bin / Trash or a folder
 - **Workflows** for General, 3D Art, Photography, Audio & SFX and Video & VFX
-- **Presets:** a starter for each Workflow, plus your own saved setups
+- **Presets:** a starter for each Workflow, plus your own saved setups, which you can share as a file
 - **Live preview** and **Undo**, so nothing changes until you're happy
 
 📖 **[Read the full guide](docs/GUIDE.md)** for every feature, install help and developer notes.

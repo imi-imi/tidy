@@ -60,6 +60,8 @@ The Rename box has three groups: **Add to the name**, **Find & replace** and **R
   - **Date created:** when the file arrived on this computer. Copying or downloading resets it, so it's often the copy date.
   - **Today:** today's date for every file.
   - With Date taken, the line under the preview says how many files have no date taken (videos, screenshots, edited exports), so you know which ones used their date modified.
+- **`{time}`** becomes the file's time of day, like `18-05-09`, from the same place as `{date}`. Handy for photos taken on the same day: `{date}_{time}` gives `2026-03-14_18-05-09.jpg`.
+- **`{folder}`** becomes the name of the folder the file is in: `{folder}_` as a prefix turns `IMG_0042.jpg` in `Wedding` into `Wedding_IMG_0042.jpg`. It works in Rename Folders too (the folder's parent).
 - **Frame numbers** in image sequences stay at the end: `plate.1001.exr` + `_v001` = `plate_v001.1001.exr`. A frame number has 3 digits or more, so a decimal like the `.5` in `report 2.5.pdf` is just part of the name.
 - **Double endings** like `.tar.gz` count as one: `backup.tar.gz` + `_v1` = `backup_v1.tar.gz`.
 - **Live preview:** changes show in green before anything is touched.
@@ -78,6 +80,8 @@ Sort loose files into folders based on their names.
 
 - **By name:** files with similar names go together. `SM_Barrel_01.fbx` and `T_Barrel_Normal.png` both go into `Barrel/`.
 - **By prefix:** or group by prefixes you type in.
+- **By date:** one folder per month (`2026-03`), day (`2026-03-14`) or year (`2026`). Click **by month** next to Date to pick. Photos use their date taken; other files, and photos without one, use their date modified.
+- **By file type:** files go into **Images**, **Video**, **Audio**, **Documents**, **3D**, **Archives** or **Other**. Good for clearing out a Downloads folder.
 - **Ignore prefixes** like `SM_`, `T_`, `M_` when comparing names (the 3D Art Workflow fills these in, and you can edit them).
 - **Move or copy** the files, choose where the new folders go, and rename the folders as they're made.
 
@@ -132,6 +136,7 @@ Each Workflow (except General) comes with one built-in starter, based on the mos
 - Set up the boxes the way you like, open **Presets** and save it under your own name.
 - The Presets menu shows the starter plus the presets you saved in that Workflow. Tick **Show presets from all Workflows** in the Workflow menu to see everything.
 - Presets are saved only on your computer.
+- **Share presets:** in the Presets menu, **Export my presets to a file...** saves all your own presets as one small file (`tidy presets.json`). Send it to a teammate or copy it to another computer, and **Import presets from a file...** adds them there. If a preset with the same name already exists, tidy asks whether to replace it or keep yours. The file holds only the preset names and what's in the boxes.
 
 ## Everything else
 
