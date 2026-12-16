@@ -24,7 +24,7 @@ import webbrowser
 import tkinter.font as tkfont
 from tkinter import ttk, filedialog, messagebox
 
-APP_VERSION = "1.6.0"   # keep in step with the VERSION file
+APP_VERSION = "1.6.2"   # keep in step with the VERSION file
 TAGLINE = "Made for creatives. Handy for everyone."
 REPO_URL = "https://github.com/imi-imi/tidy"
 PROFILE_URL = "https://github.com/imi-imi"
@@ -810,9 +810,26 @@ def unique_path(path):
     return f"{stem} ({i}){ext}"
 
 
+def is_case_only_rename(src, dst):
+    """True if dst is src with only upper/lower case changed AND names the same item, so renaming is safe.
+    On a disk that tells capitals apart (Linux, some Mac and external drives) barrel.fbx and Barrel.fbx can be
+    two different files; then this is False and the new name counts as taken, like any other clash."""
+    if src.lower() != dst.lower():
+        return False
+    if src == dst or not os.path.lexists(dst):
+        return True
+    try:
+        return os.path.samefile(src, dst)
+    except OSError:
+        return False
+
+
 def rename_case_only(src, dst):
     """Rename when only upper/lower case changes (Barrel -> barrel). Windows needs a hop through a
-    temporary name for that; if the second step fails, the item gets its old name back."""
+    temporary name for that; if the second step fails, the item gets its old name back.
+    Never replaces a different file that already has the new name (on a disk that tells capitals apart)."""
+    if not is_case_only_rename(src, dst):
+        raise FileExistsError(f"something called {os.path.basename(dst)} is there already")
     tmp = unique_path(src + ".tmp_rename")
     os.rename(src, tmp)
     try:
@@ -822,12 +839,70 @@ def rename_case_only(src, dst):
         raise
 
 
-def move_back(dst, src):
+def move_back(dst, src, stop=None):
     """Undo one move/rename: put dst back at src. Never moves it INTO a folder that now has the old name,
-    and never replaces something that now has the old name."""
+    and never replaces something that now has the old name. stop: see move_file (a move to another drive
+    can be cancelled partway, and then the item stays where it is)."""
     if os.path.lexists(src):
         raise FileExistsError(f"something called {os.path.basename(src)} is there now")
-    shutil.move(dst, src)
+    move_file(dst, src, stop)
+
+
+def same_contents(a, b, stop=None):
+    """True if files a and b hold exactly the same bytes."""
+    return os.path.getsize(a) == os.path.getsize(b) and _digest(a, stop=stop) == _digest(b, stop=stop)
+
+
+def remove_copy(original, copy, stop=None):
+    """Undo one copy: the copy goes to the Recycle Bin / Trash, so it can be got back if it was changed since.
+    Where there's no Recycle Bin (USB sticks, network drives), a file is deleted only if it still matches the
+    original byte for byte, so nothing is lost. Otherwise it stays, and OSError says why."""
+    if not os.path.lexists(copy):
+        return  # already gone
+    try:
+        move_to_trash(copy)
+        return
+    except OSError:
+        pass
+    if os.path.isfile(copy) and os.path.isfile(original) and same_contents(original, copy, stop):
+        os.remove(copy)
+        return
+    raise OSError(f"couldn't move it to the {TRASH_NAME}, and it may have been changed since, so tidy left it")
+
+
+def undo_steps(log, stop=None, progress=None):
+    """Put back what run_plan did (log holds its (src, dst, was_copy) items), newest first. Runs in the
+    background: stop() is checked between items (and inside big ones), so Cancel never leaves one half done.
+    Returns (restored, left, errors, stopped):
+      restored  (now, back) pairs of what moved back, so the lists can follow them
+      left      the log items that weren't reached (Cancel), in their first order, so Undo can finish later
+      errors    "name: why" for items that couldn't be put back"""
+    restored, errors = [], []
+    todo = list(reversed(log))
+    for i, (src, dst, was_copy) in enumerate(todo):
+        if stop and stop():
+            return restored, list(reversed(todo[i:])), errors, True
+        if progress:
+            progress(i, len(todo))
+        try:
+            if was_copy:
+                remove_copy(src, dst, stop)
+            else:
+                if src.lower() == dst.lower():
+                    rename_case_only(dst, src)
+                else:
+                    move_back(dst, src, stop)
+                restored.append((dst, src))
+            folder = os.path.dirname(dst)
+            if folder != os.path.dirname(src) and os.path.isdir(folder) and not os.listdir(folder):
+                os.rmdir(folder)
+        except Cancelled:
+            return restored, list(reversed(todo[i:])), errors, True
+        except Exception as e:
+            errors.append(f"{os.path.basename(dst)}: {e}")
+    if progress:
+        progress(len(todo), len(todo))
+    return restored, [], errors, False
 
 
 # ---- long jobs: a warning before big ones, and a Cancel that only ever stops between files
@@ -934,7 +1009,7 @@ def run_plan(plan, copying=False, stop=None, progress=None):
             progress(i, len(plan))
         try:
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            if src.lower() == dst.lower():
+            if is_case_only_rename(src, dst):
                 if copying or src == dst:
                     continue
                 rename_case_only(src, dst)
@@ -970,7 +1045,7 @@ def find_clashes(plan, copying=False):
         return k in added or (k not in gone and os.path.exists(p))
 
     for src, dst in plan:
-        if src.lower() == dst.lower():  # same name, only the case changes: never a clash
+        if is_case_only_rename(src, dst):  # same item, only the case changes: never a clash
             final = dst
         else:
             final = dst
@@ -1038,11 +1113,26 @@ def folder_summary(paths):
 
 
 def open_folder(path):
-    """Show a folder in File Explorer (or Finder / the file manager)."""
+    """Show a folder in File Explorer (or Finder / the file manager). Given a file, opens it in its usual app."""
     if os.name == "nt":
         os.startfile(path)
     else:
         subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", path])
+
+
+open_file = open_folder
+SHOW_IN = "Show in Finder" if sys.platform == "darwin" else "Show in File Explorer" if os.name == "nt" \
+    else "Show in folder"
+
+
+def show_in_folder(path):
+    """Open the folder that holds this file, with the file picked out (on Windows and Mac)."""
+    if os.name == "nt":
+        subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", path])
+    else:
+        subprocess.Popen(["xdg-open", os.path.dirname(path) or "."])
 
 
 # ---------------------------------------------------------------- duplicates
@@ -1080,18 +1170,51 @@ def _digest(path, limit=None, stop=None):
     return h.hexdigest()
 
 
-def find_duplicates(paths, progress=None, stop=None):
-    """Files with exactly the same contents, whatever their names. Returns [(key, [paths])] with the copy to keep
-    first in each group. Cheap checks go first: only files of the same size are read, and only the first 64 KB
-    until that matches too. Empty files are left out (they all match each other but aren't real copies).
+MATCH_BY = (  # (key, label) for what files must share to count as copies. Contents is the only exact one.
+    ("contents", "Same contents"),
+    ("name", "Same name"),
+    ("size", "Same size"),
+    ("taken", "Same date taken"),
+)
+DEFAULT_MATCH = ("contents",)
+
+
+def clean_match(by):
+    """The match choices in a fixed order, with unknown ones dropped. Never empty: Same contents if nothing's left."""
+    by = [k for k, _label in MATCH_BY if k in (by or ())]
+    return tuple(by) or DEFAULT_MATCH
+
+
+def name_key(path):
+    """A file's name without " (1)", " - Copy" and the like, ignoring upper/lower case.
+    So "IMG_0042 (1).JPG" and "img_0042.jpg" count as the same name. The extension still has to match,
+    so a photo's RAW and JPEG versions are never treated as copies of each other."""
+    stem, ext = os.path.splitext(os.path.basename(path))
+    return COPY_MARK.sub("", stem).strip().lower() + ext.lower()
+
+
+def find_duplicates(paths, progress=None, stop=None, by=DEFAULT_MATCH):
+    """Files that count as copies of each other. Returns [(key, [paths])] with the copy to keep first in each group.
+    By default (Same contents) only files with exactly the same contents match, whatever their names. Cheap checks
+    go first: only files of the same size are read, and only the first 64 KB until that matches too. Empty files
+    are left out (they all match each other but aren't real copies).
+    by: what else must match: "name", "size", "taken" (date taken). Without "contents" no file is read through.
     progress(done, total) is called now and then; stop() returning True ends the scan early (returns [])."""
-    return read_duplicates(same_size_groups(paths), progress, stop)
+    by = clean_match(by)
+    todo = match_groups(paths, by)
+    if "contents" in by:
+        return read_duplicates(todo, progress, stop)
+    if stop and stop():
+        return []
+    return sorted_groups([(_key_text(key), sorted(g, key=keeper_order)) for key, g in todo])
 
 
-def same_size_groups(paths):
-    """The cheap first pass (no file is opened): [(size, [paths])] for sizes that more than one file has.
-    Only these files need reading, so this is what the "big scan" warning counts."""
-    by_size, seen = {}, set()
+def match_groups(paths, by=DEFAULT_MATCH):
+    """The cheap first pass: [(key, [paths])] for files that share everything in "by" that can be told without
+    reading the whole file (size, name, date taken). With Same contents, only these files need reading, so this is
+    what the "big scan" warning counts. Each key is a tuple that starts with the size when contents or size matter."""
+    by = clean_match(by)
+    groups, seen = {}, set()
     for p in paths:
         try:
             st = os.stat(p)
@@ -1103,20 +1226,50 @@ def same_size_groups(paths):
         if ident in seen:  # the same file loaded twice (or a hard link): not a copy
             continue
         seen.add(ident)
-        by_size.setdefault(st.st_size, []).append(p)
-    return [(size, group) for size, group in by_size.items() if len(group) > 1]
+        key = []
+        if "contents" in by or "size" in by:
+            key.append(st.st_size)
+        if "name" in by:
+            key.append(name_key(p))
+        if "taken" in by:
+            taken = time_taken(p)
+            if not taken:  # no date taken in the file: nothing to match on, so it's left out
+                continue
+            key.append(taken)
+        groups.setdefault(tuple(key), []).append(p)
+    return [(key, group) for key, group in groups.items() if len(group) > 1]
+
+
+def same_size_groups(paths):
+    """The cheap first pass for Same contents: [(size, [paths])] for sizes that more than one file has."""
+    return [(key[0], g) for key, g in match_groups(paths, DEFAULT_MATCH)]
+
+
+def _size_of(key):
+    return key[0] if isinstance(key, tuple) else key
+
+
+def _key_text(key):
+    return "|".join(str(k) for k in key) if isinstance(key, tuple) else str(key)
+
+
+def sorted_groups(out):
+    out.sort(key=lambda kg: (os.path.basename(kg[1][0]).lower(), kg[0]))
+    return out
 
 
 def scan_size(todo):
     """(files, bytes) the scan may have to read: every file that shares its size with another."""
-    return sum(len(g) for _s, g in todo), sum(size * len(g) for size, g in todo)
+    return sum(len(g) for _k, g in todo), sum(_size_of(k) * len(g) for k, g in todo)
 
 
 def read_duplicates(todo, progress=None, stop=None):
-    total, done = sum(len(g) for _s, g in todo), 0
+    """Read the files in each group from match_groups (or same_size_groups) and keep only exact copies."""
+    total, done = sum(len(g) for _k, g in todo), 0
     out = []
     try:
-        for size, group in todo:
+        for key, group in todo:
+            size = _size_of(key)
             by_head = {}
             for p in group:
                 if stop and stop():
@@ -1138,15 +1291,14 @@ def read_duplicates(todo, progress=None, stop=None):
                             by_full.setdefault(_digest(p, stop=stop), []).append(p)
                         except OSError:
                             pass
-                for key, g in by_full.items():
+                for digest, g in by_full.items():
                     if len(g) > 1:
-                        out.append((f"{size}:{key or _digest(g[0])}", sorted(g, key=keeper_order)))
+                        out.append((f"{_key_text(key)}:{digest or _digest(g[0])}", sorted(g, key=keeper_order)))
     except Cancelled:
         return []
     if stop and stop():
         return []
-    out.sort(key=lambda kg: os.path.basename(kg[1][0]).lower())
-    return out
+    return sorted_groups(out)
 
 
 def human_size(n):
@@ -1564,6 +1716,7 @@ def set_theme(root, mode):
     s.configure("Card.TLabel", background=C["card"], foreground=C["text"])
     s.configure("CardTitle.TLabel", background=C["card"], foreground=C["text"], font=(F, pt(11), "bold"))
     s.configure("CardHint.TLabel", background=C["card"], foreground=C["muted"], font=(F, fs(9)))
+    s.configure("CardWarn.TLabel", background=C["card"], foreground=C["yellow"], font=(F, fs(9)))
     s.configure("CardSection.TLabel", background=C["card"], foreground=C["accent2"], font=(F, fs(9), "bold"))
     s.map("Card.TLabel", foreground=[("disabled", C["muted"])], background=[("disabled", C["card"])])
     s.configure("Line.TFrame", background=C["border"])
@@ -3120,9 +3273,20 @@ class Tab(ttk.Frame):
             return
         n = len(paths)
         label = "Remove from list" if n == 1 else f"Remove {n} from list"
-        PopupMenu(self.tree, [(label, lambda: self.remove_items(paths), None)],
-                  footer=("Files stay where they are", None), width=230, at=(e.x_root, e.y_root))
+        items = []
+        if n == 1 and os.path.exists(paths[0]):  # look at it first, e.g. before cleaning up a duplicate
+            p = paths[0]
+            items += [("Open", lambda: self.open_item(open_file, p), None),
+                      (SHOW_IN, lambda: self.open_item(show_in_folder, p), None)]
+        items.append((label, lambda: self.remove_items(paths), None))
+        PopupMenu(self.tree, items, footer=("Files stay where they are", None), width=230, at=(e.x_root, e.y_root))
         return "break"
+
+    def open_item(self, how, path):
+        try:
+            how(path)
+        except OSError as err:
+            self.app.status.config(text=f"Couldn't open {os.path.basename(path)}: {err}", style="Warn.TLabel")
 
     def state_key(self):
         """What the preview depends on from outside this tab: the files and whether they still exist."""
@@ -3523,27 +3687,85 @@ class CreateFoldersTab(Tab):
 
 # ---------------------------------------------------------------- tab 4: find duplicates
 class DuplicateOptions:
-    """The "Duplicates" card: where the extra copies go. Built twice like RuleBox (one copy per layout,
-    sharing the same choice), so it plugs into Tab.arrange the same way."""
+    """The "Find copies by" card: what files must share to count as copies, and where the extra copies go.
+    Built twice like RuleBox (one copy per layout, sharing the same choices), so it plugs into Tab.arrange the
+    same way."""
 
-    def __init__(self, parent, on_change):
+    def __init__(self, parent, on_change, settings=None):
+        self.settings = settings
+        self.on_change = on_change
         self.where = tk.StringVar(value="trash")
-        self.cards = {}
+        chosen = clean_match((settings or {}).get("duplicates_by", DEFAULT_MATCH))
+        self.by = {key: tk.BooleanVar(value=key in chosen) for key, _label in MATCH_BY}
+        self.cards, self.notes = {}, []
         for columns in (True, False):
-            body = card(parent, "Extra copies", None if columns else "tidy keeps one copy of each file.")
+            # Columns: one tall card, everything top to bottom. Stacked: the two parts side by side, so the
+            # list below keeps its room even at the smallest window size.
+            body = card(parent)
             body.master.pack_forget()
-            choices = ttk.Frame(body, style="CardIn.TFrame")
-            choices.pack(fill="x")
-            for i, (value, label) in enumerate((("trash", f"Move to the {TRASH_NAME}"),
-                                                 ("folder", "Move into a Duplicates folder"))):
-                ttk.Radiobutton(choices, text=label, variable=self.where, value=value, command=on_change).pack(
-                    side="top" if columns else "left", anchor="w", padx=(0, 0 if columns else 24),
-                    pady=(0, 4) if columns else 0)
-            hint = ("Which copy stays: the one without \"copy\" or \"(1)\" in its name, then the oldest. "
-                    "Double-click a file in the list to keep that one instead.")
-            wrap_to_width(ttk.Label(body, text=hint, style="CardHint.TLabel", wraplength=300 if columns else 820,
-                                    justify="left")).pack(anchor="w", fill="x", pady=(8, 0))
+            if columns:
+                find = keep = body
+            else:
+                find = ttk.Frame(body, style="CardIn.TFrame")
+                find.pack(side="left", fill="both", expand=True, padx=(0, 24))
+                keep = ttk.Frame(body, style="CardIn.TFrame")
+                keep.pack(side="left", fill="y")
+            ttk.Label(find, text="Find copies by", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 8))
+            ticks = ttk.Frame(find, style="CardIn.TFrame")
+            ticks.pack(fill="x")
+            for i, (key, label) in enumerate(MATCH_BY):
+                box = ttk.Checkbutton(ticks, text=label, variable=self.by[key], command=lambda k=key: self.ticked(k))
+                if columns:
+                    box.pack(anchor="w", pady=(0, 4))
+                else:  # two by two
+                    box.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 24), pady=(0, 4))
+            note = wrap_to_width(ttk.Label(find, text="", style="CardHint.TLabel", wraplength=300 if columns else 480,
+                                           justify="left"))
+            note.pack(anchor="w", fill="x", pady=(4 if columns else 0, 0))
+            self.notes.append(note)
+            ttk.Label(keep, text="Extra copies", style="CardTitle.TLabel").pack(anchor="w",
+                                                                              pady=(14 if columns else 0, 8))
+            for value, label in (("trash", f"Move to the {TRASH_NAME}"), ("folder", "Move into a Duplicates folder")):
+                ttk.Radiobutton(keep, text=label, variable=self.where, value=value, command=on_change).pack(
+                    anchor="w", pady=(0, 4))
+            if columns:  # (Stacked: the Preview hint already says how to pick another copy)
+                hint = ("Which copy stays: the one without \"copy\" or \"(1)\" in its name, then the oldest. "
+                        "Double-click a file in the list to keep that one instead.")
+                wrap_to_width(ttk.Label(keep, text=hint, style="CardHint.TLabel", wraplength=300,
+                                        justify="left")).pack(anchor="w", fill="x", pady=(4, 0))
             self.cards[columns] = {"outer": body.master}
+        self.show_note()
+
+    def chosen(self):
+        return clean_match([k for k, v in self.by.items() if v.get()])
+
+    def exact(self):
+        return "contents" in self.chosen()
+
+    def ticked(self, key):
+        if not any(v.get() for v in self.by.values()):  # one box always stays ticked
+            self.by[key].set(True)
+            return
+        by = self.chosen()
+        if self.settings is not None:
+            update_settings(self.settings, lambda s: s.update(duplicates_by=list(by)))
+        self.show_note()
+        self.on_change(rescan=True)
+
+    def show_note(self):
+        """A plain word under the boxes on how sure a match is."""
+        by = self.chosen()
+        if "contents" in by:
+            text = "Exact copies only: tidy compares every byte, so two different files never match."
+            style = "CardHint.TLabel"
+        else:
+            text = ("⚠  These may not be exact copies. Right-click a file and pick Open to check it "
+                    "before cleaning up.")
+            style = "CardWarn.TLabel"
+        if "taken" in by:
+            text += "  Files without a date taken are left out."
+        for note in self.notes:
+            note.config(text=text, style=style)
 
     def layout(self, columns):
         pass
@@ -3555,13 +3777,15 @@ class DuplicatesTab(Tab):
 
     def build(self):
         self.groups = []      # [(key, [paths])], the copy tidy keeps first
+        self.groups_exact = True  # False when the groups only share a name, size or date taken
         self.keep = {}        # key -> path picked by double-click
         self.scanning = None  # (done, total) while a scan runs
         self._scan_id = 0
         self.picker = FilePicker(self, self.load)
         self.picker.recursive.set(True)  # copies are often in different subfolders
         self.top = [self.picker.row]
-        self.rules = DuplicateOptions(self, self.refresh)  # Tab.arrange lays it out like the rules card
+        # Tab.arrange lays it out like the rules card
+        self.rules = DuplicateOptions(self, self.options_changed, self.app.settings)
         self.preview_card("Green = the copy that stays.  Double-click a file to keep that one instead.",
                           ("what", "place"), ("File", "What happens", "Location"), (280, 220, 260))
         self.short_hint = self.long_hint  # (the base class shortens hints that mention Select)
@@ -3575,11 +3799,18 @@ class DuplicatesTab(Tab):
         self.keep = {k: v for k, v in self.keep.items() if v in self.items}
         self.start_scan()
 
+    def options_changed(self, rescan=False):
+        """A new "Find copies by" choice means new groups, so look again. Extra copies only needs a new preview."""
+        if rescan and self.items:
+            self.keep = {}
+            self.start_scan()
+        self.refresh()
+
     def start_scan(self, confirmed=False):
         """Look for copies in the background, so the window stays usable on big folders. First a quick pass that
         only looks at sizes; if the files that need reading come to a big job, ask before reading them."""
         self._scan_id += 1
-        scan_id, items = self._scan_id, list(self.items)
+        scan_id, items, by = self._scan_id, list(self.items), self.rules.chosen()
         self.groups = []
         self.held = None
         self.show_scan_btn(None)
@@ -3587,10 +3818,13 @@ class DuplicatesTab(Tab):
             self.scanning = None
             return
         self.scanning = (0, 0)
-        result = {}
+        result = {"by": by}
 
         def work():
-            result["todo"] = same_size_groups(items)
+            if "contents" in by:
+                result["todo"] = match_groups(items, by)
+            else:  # nothing to read through: the first pass is the answer
+                result["groups"] = find_duplicates(items, by=by, stop=lambda: scan_id != self._scan_id)
         threading.Thread(target=work, daemon=True).start()
         self.after(100, self._poll_scan, scan_id, result, confirmed)
 
@@ -3632,6 +3866,7 @@ class DuplicatesTab(Tab):
             self.after(150, self._poll_scan, scan_id, result, confirmed)
             return
         self.groups = result["groups"]
+        self.groups_exact = "contents" in result["by"]
         self.scanning = None
         self.show_scan_btn(None)
         self.refresh()
@@ -3707,6 +3942,7 @@ class DuplicatesTab(Tab):
             self.set_summary(f"No duplicates in {len(self.items)} files")
             return
         to_folder = self.rules.where.get() == "folder"
+        exact = self.groups_exact
         dest = self.duplicates_folder() if to_folder else None
         freed = shown = 0
         for key, paths in self.groups:
@@ -3715,16 +3951,23 @@ class DuplicatesTab(Tab):
                 continue
             shown += 1
             keep = self.keeper(key, paths)
-            size = os.path.getsize(keep)
+            sizes = {p: os.path.getsize(p) for p in paths}
+            low, high = min(sizes.values()), max(sizes.values())
+            if exact:
+                info = f"{len(paths)} copies  ·  {human_size(low)} each"
+            elif low == high:
+                info = f"{len(paths)} files  ·  {human_size(low)} each"
+            else:
+                info = f"{len(paths)} files  ·  {human_size(low)} to {human_size(high)}"
             node = t.insert("", "end", iid="G::" + key, open=True, tags=("folder",), text="  " + os.path.basename(keep),
-                            values=(f"{len(paths)} copies  ·  {human_size(size)} each", ""))
+                            values=(info, ""))
             for i, p in enumerate([keep] + [p for p in paths if p != keep]):
                 if p == keep:
                     what = "✓  Keep"
                 else:
                     what = "→  Duplicates folder" if to_folder else f"→  {TRASH_NAME}"
                     self.extras.append(p)
-                    freed += size
+                    freed += sizes[p]
                     if to_folder:
                         self.plan.append((p, os.path.join(dest(p), os.path.basename(p))))
                 t.insert(node, "end", iid="F::" + p, text=os.path.basename(p), values=(what, os.path.dirname(p)),
@@ -3734,7 +3977,10 @@ class DuplicatesTab(Tab):
             return
         n = len(self.extras)
         self.set_summary(f"{n} extra {'copy' if n == 1 else 'copies'} of {shown} "
-                         f"{'file' if shown == 1 else 'files'}  ·  {human_size(freed)} to free up")
+                         f"{'file' if shown == 1 else 'files'}  ·  {human_size(freed)} to free up"
+                         + ("" if exact else "   ·   may not be exact copies, so check them first"))
+        if not exact:
+            self.summary.config(style="Warn.TLabel")
 
     def duplicates_folder(self):
         """One Duplicates folder in the folder that holds everything loaded (or beside each file if
@@ -3773,14 +4019,16 @@ class DuplicatesTab(Tab):
         copies = f"{n} extra {'copy' if n == 1 else 'copies'}"
         count, size = job_size(self.extras)
         big = is_big_job(count, size)
+        check = ("" if self.groups_exact else
+                 "These only share what you ticked under Find copies by, so they may not be exact copies.")
         if self.rules.where.get() == "folder":
             title = f"Move {copies} into a Duplicates folder?"
-            if (big_job_prompt(self.app, title, count, size, "copies", "Move copies") if big
-                    else messagebox.askyesno("Confirm", title)):
+            if (big_job_prompt(self.app, title, count, size, "copies", "Move copies", extra=check or None) if big
+                    else messagebox.askyesno("Confirm", title + (f"\n\n{check}" if check else ""))):
                 self.app.execute(self.plan, on_done=self.after_run)
             return
         title = f"Move {copies} to the {TRASH_NAME}?"
-        back = f"You can put them back from the {TRASH_NAME} if you need them."
+        back = f"You can put them back from the {TRASH_NAME} if you need them." + (f"\n\n{check}" if check else "")
         if not (big_job_prompt(self.app, title, count, size, "copies", f"Move to {TRASH_NAME}", extra=back) if big
                 else messagebox.askyesno("Confirm", f"{title}\n\n{back}")):
             return
@@ -4796,33 +5044,44 @@ class App(tk.Tk):
         self.undo_btn.config(state="disabled")
 
     def undo(self):
-        if not self.undo_log or self.job:
+        """Put the last action back, in the background with a progress bar and Cancel, like any long job.
+        Moved and renamed items go back to their old names; copies go to the Recycle Bin / Trash."""
+        if not self.undo_log or self.busy():
             return
-        problems, restored = 0, []
-        for src, dst, was_copy in reversed(self.undo_log):
-            try:
-                if was_copy:
-                    (shutil.rmtree if os.path.isdir(dst) else os.remove)(dst)
-                elif src.lower() == dst.lower():
-                    rename_case_only(dst, src)
-                else:
-                    move_back(dst, src)
-                if not was_copy:
-                    restored.append((dst, src))
-                folder = os.path.dirname(dst)
-                if folder != os.path.dirname(src) and os.path.isdir(folder) and not os.listdir(folder):
-                    os.rmdir(folder)
-            except Exception:
-                problems += 1
-        for t in self.tabs:
-            t.remap(restored)  # only what really went back
-        self.undo_log = []
-        self.undo_btn.config(state="disabled")
-        msg = "Last action was undone." + (f" {problems} items couldn't be restored (their old name is taken now, "
-                                              "or they're open in another app)." if problems else "")
-        self.status.config(text="↶  " + msg, style="Muted.TLabel")
-        messagebox.showinfo("Undone", msg)
+        log = list(self.undo_log)
 
+        def work(stop, progress):
+            return undo_steps(log, stop, progress)
+
+        def finish(result):
+            restored, left, errors, stopped = result
+            for t in self.tabs:
+                t.remap(restored)  # only what really went back
+            self.undo_log = left  # after Cancel, Undo can put back the rest later
+            self.undo_btn.config(state="normal" if left else "disabled")
+            if self._closing:
+                return
+            done = len(log) - len(left) - len(errors)
+            stats = [(f"{done:,}", "undone")]
+            problems = ""
+            if errors:
+                stats.append((f"{len(errors):,}", "couldn't be"))
+                more = f"\n...and {len(errors) - 8:,} more" if len(errors) > 8 else ""
+                problems = "\n\nThese stayed as they are:\n" + "\n".join(errors[:8]) + more
+            if stopped:
+                stats.append((f"{len(left):,}", "not yet"))
+                self.status.config(text=f"■  Undo stopped. {done:,} of {len(log):,} undone.", style="Muted.TLabel")
+                ask_prompt(self, "■  Stopped", "Undo stopped safely", stats,
+                           "Nothing was left half done. Press Undo Last Action again to put back the rest."
+                           + problems, (("OK", True),))
+                return
+            self.status.config(text="↶  Last action was undone." + (f" {len(errors):,} couldn't be." if errors else ""),
+                               style="Muted.TLabel")
+            ask_prompt(self, "↶  Undone", "Last action was undone" if not errors else "Undone, with a few problems",
+                       stats if errors else (), problems.strip() or "Everything is back the way it was.",
+                       (("OK", True),))
+
+        self.start_job("Undoing", len(log), work, finish)
 
 if __name__ == "__main__":
     App().mainloop()
