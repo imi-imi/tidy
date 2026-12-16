@@ -3,6 +3,11 @@ and writes the switch buttons' screen positions."""
 import json, os, sys, time
 sys.path.insert(0, os.getcwd())
 import tidy
+if os.environ.get("HOLD") == "lock":
+    import ctypes
+    def _send(self, on):
+        ctypes.windll.user32.LockWindowUpdate(0 if on else self.hwnd)
+    tidy.hold_drawing._send = _send
 
 out = sys.argv[1]
 app = tidy.App()

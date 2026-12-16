@@ -7,8 +7,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
-        ref: [main, fix/mac-freeze-2]
+        os: [windows-latest]
+        hold: [setredraw, lock]
+        ref: [fix/mac-freeze-2]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -27,7 +28,7 @@ jobs:
           OUT="$RUNNER_TEMP/lp"; mkdir -p "$OUT"
           if [ "$RUNNER_OS" = macOS ]; then S="$HOME/Library/Application Support/tidy"; else S="$APPDATA/tidy"; fi
           mkdir -p "$S"; echo '{"workflow": "general", "check_updates": false}' > "$S/settings.json"
-          python probe/layout_driver.py "$OUT" &
+          HOLD=${{ matrix.hold }} python probe/layout_driver.py "$OUT" &
           sleep 12
           cat "$OUT/coords.json"; echo
           python probe/layout_watch.py "$OUT"
