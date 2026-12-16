@@ -2507,7 +2507,26 @@ def _all_iids(tree, parent=""):
     return out
 
 
-class TextDialog(tk.Toplevel):
+class Dialog(tk.Toplevel):
+    """A small window that holds tidy until it closes (Save preset, Choose your Workflow, About).
+    Mac: a click on tidy while a dialog waits brings the dialog back in front instead of leaving it
+    hidden with tidy ignoring every click (see App._click_anywhere)."""
+
+    def hold(self):
+        """Call last in __init__, once the dialog is laid out and placed."""
+        try:
+            self.grab_set()
+        except tk.TclError:  # not on screen yet (a Mac can take a moment): try again shortly
+            self.after(50, lambda: self.winfo_exists() and self.hold())
+
+    def to_front(self):
+        """Bring the dialog back in front, with the typing going where it was (e.g. the name box)."""
+        if self.winfo_exists():
+            self.lift()
+            (self.focus_lastfor() or self).focus_force()
+
+
+class TextDialog(Dialog):
     """Small themed 'type a name' popup."""
 
     def __init__(self, parent, title, prompt, initial=""):
@@ -2535,7 +2554,7 @@ class TextDialog(tk.Toplevel):
         x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
         y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 3
         self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
-        self.grab_set()
+        self.hold()
         self.wait_window()
 
     def ok(self):
@@ -2557,7 +2576,7 @@ def tile_layout(items, cols=2):
     return out
 
 
-class WorkflowDialog(tk.Toplevel):
+class WorkflowDialog(Dialog):
     """'Choose your Workflow': shown the first time tidy opens. Built from WORKFLOWS, so new ones appear here."""
 
     def __init__(self, app):
@@ -2601,14 +2620,14 @@ class WorkflowDialog(tk.Toplevel):
         self.pick(self.choice)
         self.bind("<Return>", lambda _e: self.ok())
         self.bind("<Escape>", lambda _e: self.skip())
-        self.protocol("WM_DELETE_WINDOW", self.skip)
         self.update_idletasks()
         x = app.winfo_rootx() + (app.winfo_width() - self.winfo_width()) // 2
         y = app.winfo_rooty() + (app.winfo_height() - self.winfo_height()) // 3
         self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
         round_corners(self)
-        self.grab_set()
+        self.hold()
         self.focus_force()
+        self.protocol("WM_DELETE_WINDOW", self.skip)
 
     def pick(self, wid):
         self.choice = wid
@@ -2902,7 +2921,7 @@ def ask_prompt(app, *args, **kw):
     return Prompt(app, *args, **kw).ask()
 
 
-class AboutDialog(tk.Toplevel):
+class AboutDialog(Dialog):
     """Small themed 'About tidy' window."""
 
     def __init__(self, parent):
@@ -2946,7 +2965,7 @@ class AboutDialog(tk.Toplevel):
         x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
         y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 3
         self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
-        self.grab_set()
+        self.hold()
 
 
 def files_in_folder(folder, recursive=False):
@@ -4403,7 +4422,7 @@ class App(tk.Tk):
         self.text_btn = ttk.Button(head, text="Aa ▾", takefocus=False, width=5, command=self.show_text_menu)
         self.text_btn.pack(side="right", padx=(0, 10))
         ttk.Button(head, text="About", style="Seg.TButton", takefocus=False, width=7,
-                   command=lambda: AboutDialog(self)).pack(side="right", padx=(0, 10))
+                   command=self.show_about).pack(side="right", padx=(0, 10))
         self.mark_view()
 
         bar = ttk.Frame(self, padding=(22, 8, 22, 12))
@@ -4495,8 +4514,10 @@ class App(tk.Tk):
                 self.bind_all(f"<{mod}-{k}>", lambda _e, d=d: self.step_text_size(d))
         self._outside = None  # the Mac popup that a click elsewhere should close (see close_on_outside_click)
         self.bind_all("<ButtonPress>", self._click_anywhere, add="+")
+        if IS_MAC:
+            self.after(500, self._watch_holds)
         if IS_MAC:  # the "About tidy" item in the Mac menu bar opens tidy's own About window
-            self.createcommand("tkAboutDialog", lambda: AboutDialog(self))
+            self.createcommand("tkAboutDialog", self.show_about)
 
     # ---- borderless popups (menus, the update prompt) on a Mac
     # On Windows a popup grabs the mouse and closes itself when you click outside it. On a Mac that breaks:
@@ -4513,7 +4534,32 @@ class App(tk.Tk):
         win = (self._outside or (None,))[0]
         return bool(win and win.winfo_exists())
 
+    def _watch_holds(self):
+        """Mac: frozen without a spinning wheel means some window holds every click. A hidden or closed
+        window must never do that (a Mac drops the clicks before tidy even sees them), so let it go."""
+        try:
+            held = self.grab_current()
+            if held is not None and held is not self and not held.winfo_viewable():
+                held.grab_release()
+        except (tk.TclError, KeyError):
+            pass
+        self.after(500, self._watch_holds)
+
+    def show_about(self):
+        """Open About, or bring it to the front if it's already open (the Mac menu bar can ask twice)."""
+        about = getattr(self, "_about", None)
+        if about is not None and about.winfo_exists():
+            about.to_front()
+        else:
+            self._about = AboutDialog(self)
+
     def _click_anywhere(self, e):
+        held = self.grab_current()
+        if IS_MAC and isinstance(held, Dialog):  # a click on tidy while a dialog waits: show the dialog again
+            path, clicked = str(held), str(e.widget)
+            if not (clicked == path or clicked.startswith(path + ".")):
+                self.after_idle(held.to_front)
+            return
         if not self._outside:
             return
         win, close, bring_front = self._outside
@@ -4588,12 +4634,13 @@ class App(tk.Tk):
 
     def set_layout(self, layout):
         self.layout_mode = layout
-        update_settings(self.settings, lambda s: s.update(layout=layout))
         self.mark_layout()
         # only the page you're looking at changes now; the others catch up when you open them,
         # so the window redraws once instead of three times
         if not self.home_showing:
             self.current_tab().arrange(layout)
+        # remember it once the new layout is on screen (saving the settings file is slower than the switch)
+        self.after(200, lambda: update_settings(self.settings, lambda s: s.update(layout=layout)))
 
     def mark_layout(self):
         for k, b in self.layout_btns.items():
