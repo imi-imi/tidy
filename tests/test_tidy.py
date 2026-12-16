@@ -1381,3 +1381,128 @@ class SelfCheckTests(unittest.TestCase):
         real = tidy.settings_path
         self.assertEqual(tidy.self_check(), 0)
         self.assertIs(tidy.settings_path, real)  # your own settings file is back in use afterwards
+
+
+class SortByDateAndTypeTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+
+    def make(self, name, day):
+        import time
+        p = os.path.join(self.dir, name)
+        with open(p, "w") as f:
+            f.write(name)
+        t = time.mktime(time.strptime(day + " 12:00:00", "%Y-%m-%d %H:%M:%S"))
+        os.utime(p, (t, t))
+        return p
+
+    def test_a_folder_per_month_day_or_year(self):
+        a, b, c = self.make("a.jpg", "2026-03-14"), self.make("b.jpg", "2026-03-20"), self.make("c.mov", "2025-12-31")
+        base = lambda groups: {k: sorted(os.path.basename(p) for p in v) for k, v in groups.items()}
+        self.assertEqual(base(tidy.group_by_date([a, b, c], "month")[0]),
+                         {"2026-03": ["a.jpg", "b.jpg"], "2025-12": ["c.mov"]})
+        self.assertEqual(sorted(tidy.group_by_date([a, b, c], "day")[0]), ["2025-12-31", "2026-03-14", "2026-03-20"])
+        self.assertEqual(base(tidy.group_by_date([a, b, c], "year")[0]), {"2026": ["a.jpg", "b.jpg"], "2025": ["c.mov"]})
+
+    def test_a_file_that_is_gone_is_left_out_not_guessed(self):
+        a = self.make("a.jpg", "2026-03-14")
+        gone = os.path.join(self.dir, "gone.jpg")
+        groups, left = tidy.group_by_date([a, gone])
+        self.assertEqual((list(groups), left), (["2026-03"], [gone]))
+
+    def test_by_type(self):
+        groups = tidy.group_by_type(["a.JPG", "b.cr3", "clip.mov", "song.wav", "notes.pdf", "Barrel.fbx",
+                                     "old.zip", "backup.tar.gz", "thing.xyz", "README"])
+        self.assertEqual(groups, {"Images": ["a.JPG", "b.cr3"], "Video": ["clip.mov"], "Audio": ["song.wav"],
+                                  "Documents": ["notes.pdf"], "3D": ["Barrel.fbx"],
+                                  "Archives": ["old.zip", "backup.tar.gz"], "Other": ["thing.xyz", "README"]})
+
+    def test_no_ending_is_listed_under_two_kinds(self):
+        seen = [e for _name, exts in tidy.FILE_KINDS for e in exts.split()]
+        self.assertEqual(len(seen), len(set(seen)))
+
+
+class FolderAndTimeTokenTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        import time
+        os.makedirs(os.path.join(self.dir, "Wedding"))
+        self.path = os.path.join(self.dir, "Wedding", "IMG_0042.jpg")
+        with open(self.path, "w") as f:
+            f.write("x")
+        t = time.mktime(time.strptime("2026-03-14 18:05:09", "%Y-%m-%d %H:%M:%S"))
+        os.utime(self.path, (t, t))
+
+    def test_folder_becomes_the_folder_the_file_is_in(self):
+        self.assertEqual(tidy.rename_file("IMG_0042.jpg", rules(pre="{folder}_"), self.path), "Wedding_IMG_0042.jpg")
+
+    def test_folder_is_empty_without_a_path(self):
+        self.assertEqual(tidy.rename_file("IMG_0042.jpg", rules(pre="{folder}x_")), "x_IMG_0042.jpg")
+
+    def test_time_is_the_files_own_time_with_dashes(self):
+        self.assertEqual(tidy.rename_file("IMG_0042.jpg", rules(suf="_{time}"), self.path, "modified"),
+                         "IMG_0042_18-05-09.jpg")
+        self.assertEqual(tidy.rename_file("IMG_0042.jpg", rules(pre="{date}_{time}_"), self.path, "taken"),
+                         "2026-03-14_18-05-09_IMG_0042.jpg")  # no camera date in this file: date modified
+
+    def test_time_counts_as_using_the_date(self):
+        self.assertTrue(tidy.uses_date(rules(suf="_{time}")))
+        self.assertTrue(tidy.uses_date(rules(pre="{date}_")))
+        self.assertFalse(tidy.uses_date(rules(pre="{folder}_")))
+        self.assertEqual(tidy.missing_date_taken([self.path], rules(suf="_{time}"), "taken"), 1)
+
+    def test_all_three_work_in_rename_all(self):
+        r = rules(all="{folder}_{date}")
+        self.assertEqual(tidy.rename_file("IMG_0042.jpg", r, self.path, "modified", 3, 20), "Wedding_2026-03-14_003.jpg")
+
+
+class SharePresetsTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.file = os.path.join(self.dir, "tidy presets.json")
+
+    def write(self, data):
+        with open(self.file, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    def test_export_then_import_on_another_computer(self):
+        mine = {"presets": []}
+        tidy.save_preset(mine, "Client delivery", rules(pre="ACME_", suf="_v01"), "general")
+        tidy.save_preset(mine, "Textures", rules(types="T_ .png"), "3d")
+        self.assertEqual(tidy.export_presets(mine, self.file), 2)
+        theirs = {"presets": []}
+        self.assertEqual(tidy.import_presets(theirs, tidy.read_presets_file(self.file)), (2, 0))
+        self.assertEqual(theirs["presets"], mine["presets"])
+
+    def test_same_name_replaces_or_is_kept(self):
+        theirs = {"presets": []}
+        tidy.save_preset(theirs, "client DELIVERY", rules(pre="old_"))
+        incoming = [{"name": "Client delivery", "rules": rules(pre="new_")}, {"name": "Extra", "rules": rules(suf="_x")}]
+        kept = json.loads(json.dumps(theirs))
+        self.assertEqual(tidy.import_presets(kept, incoming, replace=False), (1, 0))
+        self.assertEqual([(p["name"], p["rules"]["pre"]) for p in kept["presets"]], [("client DELIVERY", "old_"), ("Extra", "")])
+        self.assertEqual(tidy.import_presets(theirs, incoming, replace=True), (1, 1))
+        self.assertEqual([(p["name"], p["rules"]["pre"]) for p in theirs["presets"]], [("Client delivery", "new_"), ("Extra", "")])
+
+    def test_other_files_are_refused(self):
+        for data in ({"presets": []}, [1, 2], {"kind": "tidy presets", "presets": "no"}, {"workflow": "general"}):
+            self.write(data)
+            with self.assertRaises(ValueError):
+                tidy.read_presets_file(self.file)
+        with open(self.file, "w") as f:
+            f.write("not json at all")
+        with self.assertRaises(ValueError):
+            tidy.read_presets_file(self.file)
+        with self.assertRaises(ValueError):
+            tidy.read_presets_file(os.path.join(self.dir, "missing.json"))
+
+    def test_odd_presets_are_cleaned_up(self):
+        self.write({"kind": "tidy presets", "version": 1, "presets": [
+            {"name": "Good", "rules": {"pre": "A_", "suf": 5, "surprise": "x"}, "workflow": "made-up", "extra": 1},
+            {"name": "  ", "rules": {}}, {"rules": {"pre": "x"}}, "junk", {"name": "No rules"}]})
+        got = tidy.read_presets_file(self.file)
+        self.assertEqual([p["name"] for p in got], ["Good", "No rules"])
+        self.assertEqual(got[0], {"name": "Good", "rules": rules(pre="A_")})  # unknown Workflow: shows everywhere

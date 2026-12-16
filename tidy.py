@@ -429,6 +429,51 @@ def group_by_prefix_list(paths, prefixes):
 
 
 
+# Create Folders can also sort by date or by kind of file
+DATE_FOLDERS = (("month", "Month", "2026-03"), ("day", "Day", "2026-03-14"), ("year", "Year", "2026"))
+NO_DATE = "No date"
+FILE_KINDS = (  # (folder name, the endings that go in it). Anything else goes in "Other".
+    ("Images", "jpg jpeg png gif bmp tif tiff webp heic heif svg psd psb ai tga exr hdr dds ico "
+               "cr2 cr3 nef arw dng raf orf rw2 raw"),
+    ("Video", "mp4 mov avi mkv wmv webm m4v mpg mpeg mts m2ts flv 3gp mxf"),
+    ("Audio", "wav mp3 flac aac ogg m4a aif aiff wma opus mid midi"),
+    ("Documents", "pdf doc docx txt rtf odt xls xlsx csv ods ppt pptx odp pages numbers key md epub"),
+    ("3D", "fbx obj blend gltf glb stl dae 3ds ma mb max c4d usd usda usdc usdz abc ply ztl zpr spp sbs sbsar "
+           "mat uasset"),
+    ("Archives", "zip rar 7z tar gz bz2 xz zst tgz iso dmg"),
+)
+OTHER_KIND = "Other"
+_KIND_OF = {"." + e: name for name, exts in FILE_KINDS for e in exts.split()}
+
+
+def group_by_date(paths, by="month", source="taken"):
+    """Files grouped by their date: a folder per month (2026-03), day (2026-03-14) or year (2026).
+    The date is the one {date} uses: date taken for photos that have one, else date modified.
+    Returns ({folder name: [paths]}, [files with no readable date, e.g. ones that are gone])."""
+    length = {"year": 4, "month": 7, "day": 10}.get(by, 7)
+    result, left = {}, []
+    for p in paths:
+        date = date_for(p, source) if os.path.exists(p) else None
+        if date:
+            result.setdefault(date[:length], []).append(p)
+        else:
+            left.append(p)
+    return result, left
+
+
+def file_kind(path):
+    """The folder a file goes in when sorting by type: Images, Video, Audio, Documents, 3D, Archives or Other."""
+    return _KIND_OF.get(os.path.splitext(path)[1].lower(), OTHER_KIND)
+
+
+def group_by_type(paths):
+    """Files grouped by what kind of file they are (see FILE_KINDS)."""
+    result = {}
+    for p in paths:
+        result.setdefault(file_kind(p), []).append(p)
+    return result
+
+
 # ---------------------------------------------------------------- workflows
 # A Workflow is a set of starting suggestions for one kind of work. You pick one the first time tidy opens
 # and can switch any time with the Workflow button. Nothing is locked: it only fills in starting values
@@ -502,6 +547,13 @@ NUMBER_STYLES = ("_001", "_01", "-001", " 001")
 FIND_HEADING = "Find & replace"
 NUMBER_ORDERS = (("name", "Name order (A to Z)"), ("taken", "Oldest first (date taken)"))
 DATE_TOKEN = "{date}"  # typed into a box, becomes the file's date, like 2026-03-14
+TIME_TOKEN = "{time}"  # ...the file's time of day, like 18-05-09 (for photos taken on the same day)
+FOLDER_TOKEN = "{folder}"  # ...the name of the folder the file is in
+
+
+def uses_date(r):
+    """True if a rename box has {date} or {time} in it, so the file's own date is needed."""
+    return any(DATE_TOKEN in (v or "") or TIME_TOKEN in (v or "") for v in (r or {}).values())
 
 
 def parse_type_prefixes(text):
@@ -672,6 +724,26 @@ def date_for(path, source=DEFAULT_DATE_SOURCE):
     return file_date(path)
 
 
+def time_for(path, source=DEFAULT_DATE_SOURCE):
+    """The time of day {time} becomes for this file, as 18-05-09 (dashes, since names can't have colons).
+    From the same place as {date}: the moment the photo was taken (date modified if the file doesn't say),
+    date modified, date created, or None for now."""
+    if source == "today" or not path:
+        return None
+    if source == "taken" and os.path.isfile(path):
+        taken = time_taken(path)
+        if taken:
+            return taken[11:19].replace(":", "-")
+    try:
+        st = os.stat(path)
+        t = st.st_mtime
+        if source == "created":
+            t = getattr(st, "st_birthtime", None) or (st.st_ctime if os.name == "nt" else st.st_mtime)
+        return time.strftime("%H-%M-%S", time.localtime(t))
+    except (OSError, TypeError, ValueError):
+        return None
+
+
 def file_created(path):
     """When the file was created on this computer, as 2026-03-14. Copying or downloading a file resets it.
     Windows and Mac keep it; Linux doesn't, so there it's the date modified."""
@@ -685,7 +757,7 @@ def file_created(path):
 
 def missing_date_taken(paths, r, date_from):
     """How many of these files have no date taken, so {date} uses their date modified instead."""
-    if date_from != "taken" or not any(DATE_TOKEN in (v or "") for v in r.values()):
+    if date_from != "taken" or not uses_date(r):
         return 0
     return sum(1 for p in paths if os.path.isfile(p) and not date_taken(p))
 
@@ -723,15 +795,17 @@ def renames_all(r):
     return bool((r or {}).get("all", "").strip())
 
 
-def apply_rename(stem, r, date=None, ext="", n=None, total=1):
+def apply_rename(stem, r, date=None, ext="", n=None, total=1, folder="", clock=None):
     """r = dict(pre, suf, find, repl, types, all, num, order).
     Rename all (a base name in "all") replaces the whole name with it plus number n (Find/replace is
     then not used); otherwise Find/replace runs first. Then the prefix for the file type, then add
-    prefix/suffix. {date} becomes `date` (today if none is given)."""
+    prefix/suffix. {date} becomes `date` (today if none is given), {time} becomes `clock` (now if none
+    is given) and {folder} becomes `folder`, the name of the folder the item is in."""
     date = date or time.strftime("%Y-%m-%d")
+    clock = clock or time.strftime("%H-%M-%S")
 
     def fill(text):
-        return (text or "").replace(DATE_TOKEN, date)
+        return (text or "").replace(DATE_TOKEN, date).replace(TIME_TOKEN, clock).replace(FOLDER_TOKEN, folder or "")
 
     if renames_all(r):
         stem = fill(r["all"].strip()) + (number_text(n, total, r.get("num", "")) if n else "")
@@ -792,8 +866,10 @@ def rename_file(filename, r, path=None, date_from=DEFAULT_DATE_SOURCE, n=None, t
     stem, ext = split_ext(filename)
     m = FRAME_RE.match(stem) if keep_frame else None
     base, frame = (m.group(1), m.group(2)) if m else (stem, "")
-    date = date_for(path, date_from) if path and any(DATE_TOKEN in (v or "") for v in r.values()) else None
-    new = (apply_rename(base, r, date, ext, n, total) or base) + frame
+    dated = bool(path) and uses_date(r)
+    date, clock = (date_for(path, date_from), time_for(path, date_from)) if dated else (None, None)
+    folder = os.path.basename(os.path.dirname(os.path.abspath(path))) if path else ""
+    new = (apply_rename(base, r, date, ext, n, total, folder, clock) or base) + frame
     if new == stem:
         return filename
     return safe_name(new + ext, filename)
@@ -1486,6 +1562,7 @@ FILE_TYPES = [
     ("3D files", "*.fbx *.obj *.blend *.gltf *.glb *.uasset *.spp *.sbsar *.ztl *.ma *.mb *.usd *.usda *.usdz "
                  "*.FBX *.OBJ *.BLEND *.GLTF *.GLB *.UASSET"),
 ]
+PRESET_FILE_TYPES = [("tidy presets", "*.json"), ("All files", "*")]
 JUNK = {"desktop.ini", "thumbs.db", ".ds_store"}
 
 
@@ -2428,7 +2505,7 @@ class RuleBox:
     def update_date_row(self):
         """Show "Date from" in the Photography Workflow, or whenever a box has {date} in it."""
         app = self.preset_btn.winfo_toplevel()
-        show = getattr(app, "workflow", None) == "photo" or any(DATE_TOKEN in v.get() for v in self.vars.values())
+        show = getattr(app, "workflow", None) == "photo" or uses_date(self.get())
         for c in self.cards.values():
             for w in c["date_toggle"]:
                 w.grid() if show else w.grid_remove()
@@ -2479,6 +2556,11 @@ class RuleBox:
                 label += "   ·  " + get_workflow(p["workflow"])["name"]
             items.append((label, lambda p=p: self.load_preset(p),
                           None if p.get("starter") else (lambda n=p["name"]: self.delete_preset(n))))
+        if not items:
+            items.append(("No presets yet", None, None))
+        items += [("Share", None, None),
+                  ("Export my presets to a file...", self.export_presets, None),
+                  ("Import presets from a file...", self.import_presets, None)]
         PopupMenu(self.preset_btn, items, empty_text="No presets yet",
                   footer=("＋  Save these settings as a preset...", self.save_preset))
 
@@ -2502,6 +2584,66 @@ class RuleBox:
                 return
         update_settings(app.settings, lambda s: save_preset(s, d.result, rules, app.workflow))
         app.status.config(text=f'Saved preset "{d.result}"', style="Muted.TLabel")
+
+    def export_presets(self):
+        """Save your own presets to a file you can send to someone, or carry to another computer."""
+        app = self.preset_btn.winfo_toplevel()
+        settings = load_settings()  # also what another open tidy window saved
+        if not settings.get("presets"):
+            tell(app, "✦  Presets", "No presets to export yet",
+                 "Fill in the boxes and save them as a preset first. Starter presets (★) are built in, "
+                 "so they don't need sharing.")
+            return
+        path = filedialog.asksaveasfilename(title="Export presets", defaultextension=".json",
+                                            initialfile=PRESETS_FILE_NAME, filetypes=PRESET_FILE_TYPES)
+        if not path:
+            return
+        try:
+            n = export_presets(settings, path)
+        except OSError as e:
+            tell(app, "⚠  Presets", "Couldn't save the file", str(e))
+            return
+        app.status.config(text=f"Exported {n} {'preset' if n == 1 else 'presets'} to {os.path.basename(path)}",
+                          style="Done.TLabel")
+
+    def import_presets(self):
+        """Add the presets from a file that tidy's Export made (on this or another computer)."""
+        app = self.preset_btn.winfo_toplevel()
+        path = filedialog.askopenfilename(title="Import presets", filetypes=PRESET_FILE_TYPES)
+        if not path:
+            return
+        try:
+            presets = read_presets_file(path)
+        except ValueError:
+            tell(app, "⚠  Presets", "That isn't a tidy presets file",
+                 "Pick a file made with \"Export my presets to a file...\" in tidy.")
+            return
+        if not presets:
+            tell(app, "✦  Presets", "That file has no presets in it")
+            return
+        have = {n.lower() for n in preset_names(load_settings())}
+        same = [p["name"] for p in presets if p["name"].lower() in have]
+        replace = True
+        if same:
+            names = ", ".join(same[:6]) + (f" and {len(same) - 6} more" if len(same) > 6 else "")
+            replace = ask_prompt(app, "⚠  Import presets",
+                                 f"Replace {len(same)} of your presets?" if len(same) > 1 else "Replace your preset?", (),
+                                 f"You already have {'presets' if len(same) > 1 else 'a preset'} called {names}. "
+                                 "Replace with the ones from the file, or keep yours?",
+                                 (("Keep mine", False), ("Replace", True)), cancel_value=None)
+            if replace is None:  # Escape: import nothing
+                return
+        counts = []
+        update_settings(app.settings, lambda s: counts.append(import_presets(s, presets, replace)))
+        added, replaced = counts[0]
+        n = added + replaced
+        if not n:
+            app.status.config(text="Nothing imported: you already have all of those presets", style="Muted.TLabel")
+            return
+        other = sum(1 for p in presets if p.get("workflow") not in (None, app.workflow))
+        note = (f"   ·   {other} belong to other Workflows (tick \"Show presets from all Workflows\" in the Workflow menu to see them)"
+                if other and not app.settings.get("show_all_presets", False) else "")
+        app.status.config(text=f"Imported {n} {'preset' if n == 1 else 'presets'}" + note, style="Done.TLabel")
 
     def delete_preset(self, name):
         app = self.preset_btn.winfo_toplevel()
@@ -3433,7 +3575,7 @@ class Tab(ttk.Frame):
         self.clashes = clashes
         if no_taken:
             text += (f"   ·   {no_taken} {'file has' if no_taken == 1 else 'files have'} no date taken, "
-                     "so {date} uses date modified")
+                     "so {date} and {time} use date modified")
         if clashes:
             text += f"   ·   {clashes} {'name' if clashes == 1 else 'names'} already taken (shown in yellow)"
         if long:
@@ -3532,7 +3674,7 @@ class RenameFilesTab(Tab):
         self.picker = FilePicker(self, self.load)
         self.top = [self.picker.row]
         self.rules = RuleBox(self, "Rename", self.schedule_refresh, show_types=True, remember=True, show_all=True,
-                             hint="Type {date} in any box for the photo's or file's date.",
+                             hint="Type {date}, {time} or {folder} in any box for the file's date, time or folder.",
                              notes={"suf": "Goes before the extension:\nBarrel + _LOD0 = Barrel_LOD0.fbx"})
         self.preview_card("Green = will change.  Yellow = name already taken.  Right-click or Delete to take rows off the list.",
                           ("new", "where"), ("Current name", "New name", "Location"), (250, 250, 260))
@@ -3633,7 +3775,9 @@ class RenameFoldersTab(Tab):
                 t.insert("", "end", iid="D::" + p, text="  📁  " + old, values=(MISSING, os.path.dirname(p)),
                                  tags=tags_for(i, missing=True))
                 continue
-            new = safe_folder_name(apply_rename(old, r, file_date(p), "", *nums.get(p, (None, 1, True))[:2]) or old)
+            new = safe_folder_name(apply_rename(old, r, file_date(p), "", *nums.get(p, (None, 1, True))[:2],
+                                                folder=os.path.basename(os.path.dirname(p)),
+                                                clock=time_for(p, "modified")) or old)
             if new != old and too_long(new):
                 long += 1
                 t.insert("", "end", iid="D::" + p, text="  📁  " + old, values=(TOO_LONG, os.path.dirname(p)),
@@ -3669,8 +3813,22 @@ class CreateFoldersTab(Tab):
         # grouping card
         g = card(row, "Group by", side="left", fill="both", expand=True, padx=(0, 5), pady=0)
         self.mode = tk.StringVar(value="similar")
-        ttk.Radiobutton(g, text="Name similarity", variable=self.mode, value="similar",
-                        command=self.refresh).grid(row=0, column=0, columnspan=2, sticky="w")
+        # the four ways to group, two per line (so the card stays as short as it was with two)
+        def choices(row, pady=0):
+            line = ttk.Frame(g, style="CardIn.TFrame")
+            line.grid(row=row, column=0, columnspan=2, sticky="we", pady=pady)
+            for col in (0, 1):
+                line.columnconfigure(col, weight=1, uniform="half")
+            return line
+        line = choices(0)
+        ttk.Radiobutton(line, text="Name similarity", variable=self.mode, value="similar",
+                        command=self.refresh).grid(row=0, column=0, sticky="w")
+        by_date = ttk.Frame(line, style="CardIn.TFrame")
+        by_date.grid(row=0, column=1, sticky="w")
+        ttk.Radiobutton(by_date, text="Date", variable=self.mode, value="date", command=self.refresh).pack(side="left")
+        self.date_by = tk.StringVar(value=DATE_FOLDERS[0][0])
+        self.date_btn = ttk.Button(by_date, style="Ghost.TButton", command=self.show_date_by)
+        self.date_btn.pack(side="left", padx=(4, 0))
         ttk.Label(g, text="Shared name parts", style="Card.TLabel").grid(row=1, column=0, sticky="w", padx=(26, 8), pady=2)
         self.min_tokens = tk.IntVar(value=1)
         step = ttk.Frame(g, style="CardIn.TFrame")
@@ -3681,11 +3839,15 @@ class CreateFoldersTab(Tab):
         ttk.Label(g, text="Ignore prefixes", style="Card.TLabel").grid(row=2, column=0, sticky="w", padx=(26, 8), pady=2)
         self.strip_var = tk.StringVar()
         ttk.Entry(g, textvariable=self.strip_var).grid(row=2, column=1, sticky="we", pady=3)
-        ttk.Radiobutton(g, text="Prefixes I choose", variable=self.mode, value="prefix",
-                        command=self.refresh).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        line = choices(3, pady=(8, 0))
+        ttk.Radiobutton(line, text="Prefixes I choose", variable=self.mode, value="prefix",
+                        command=self.refresh).grid(row=0, column=0, sticky="w")
+        ttk.Radiobutton(line, text="File type", variable=self.mode, value="type",
+                        command=self.refresh).grid(row=0, column=1, sticky="w")
         ttk.Label(g, text="Prefixes", style="Card.TLabel").grid(row=4, column=0, sticky="w", padx=(26, 8), pady=2)
         self.prefix_list_var = tk.StringVar()
         ttk.Entry(g, textvariable=self.prefix_list_var).grid(row=4, column=1, sticky="we", pady=3)
+        self.mark_date_by()
         g.columnconfigure(1, weight=1)
         self.apply_workflow(get_workflow(self.app.workflow))
         for v in (self.strip_var, self.prefix_list_var):
@@ -3734,6 +3896,22 @@ class CreateFoldersTab(Tab):
         self.min_tokens.set(min(6, max(1, self.min_tokens.get() + d)))
         self.refresh()
 
+    # ---- Group by Date: a folder per month, day or year
+    def mark_date_by(self):
+        label = next((f"by {name.lower()}" for key, name, _example in DATE_FOLDERS if key == self.date_by.get()), "")
+        self.date_btn.config(text=f"{label}  ▾")
+
+    def show_date_by(self):
+        def pick(key):
+            self.date_by.set(key)
+            self.mode.set("date")
+            self.mark_date_by()
+            self.refresh()
+        items = [("One folder per", None, None)]
+        items += [(f"{name}   ·   {example}", lambda k=key: pick(k), None, None, key == self.date_by.get())
+                  for key, name, example in DATE_FOLDERS]
+        PopupMenu(self.date_btn, items, footer=("Date taken for photos, else date modified", None), width=250)
+
     def after_load(self):
         self.picker.set_count(len(self.items))
         if not self.items:
@@ -3768,6 +3946,10 @@ class CreateFoldersTab(Tab):
         if self.mode.get() == "similar":
             strip = [s.strip() for s in self.strip_var.get().split(",")]
             groups, left = group_similar(self.items, min_t, strip), []
+        elif self.mode.get() == "date":
+            groups, left = group_by_date(self.items, self.date_by.get())
+        elif self.mode.get() == "type":
+            groups, left = group_by_type(self.items), []
         else:
             groups, left = group_by_prefix_list(self.items, [s.strip() for s in self.prefix_list_var.get().split(",")])
         if self.skip_singles.get():
@@ -4229,7 +4411,7 @@ class DuplicatesTab(Tab):
 HOME_TOOLS = [  # (name, what it does, tab index)
     ("Rename Files", "Prefixes, suffixes, find & replace, or one new name for all of them.", 0),
     ("Rename Folders", "Rename a set of folders, or every folder inside one.", 1),
-    ("Create Folders", "Sort files into folders by shared name, like Barrel_01_*.", 2),
+    ("Create Folders", "Sort files into folders by shared name, by date or by file type.", 2),
     ("Find Duplicates", "Find copies of the same file, even with different names, and clear them out.", 3),
 ]
 TAB_NAMES = ("Rename Files", "Rename Folders", "Create Folders", "Duplicates")  # short, so every tab fits
@@ -4354,6 +4536,62 @@ def presets_for(settings, workflow, show_all=False):
     out = [dict(w["starter"], starter=True, workflow=w["id"]) for w in flows if w.get("starter")]
     out += [p for p in settings.get("presets", []) if show_all or p.get("workflow") in (None, current["id"])]
     return out
+
+
+PRESETS_FILE_KIND = "tidy presets"  # written into a shared presets file, so tidy can tell it's one of its own
+PRESETS_FILE_NAME = "tidy presets.json"
+
+
+def export_presets(settings, path):
+    """Write your own presets (from every Workflow) to a file someone else can import. Returns how many.
+    Only the rename boxes and each preset's name and Workflow go in: nothing about you or your files."""
+    presets = [{k: p[k] for k in ("name", "rules", "workflow") if k in p} for p in settings.get("presets", [])]
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"kind": PRESETS_FILE_KIND, "version": 1, "presets": presets}, f, indent=2)
+    return len(presets)
+
+
+def read_presets_file(path):
+    """The presets in a shared presets file, cleaned up: only known boxes, only text, only Workflows this tidy
+    has (a preset from an unknown Workflow shows in every Workflow). ValueError if it isn't a tidy presets file."""
+    try:
+        if os.path.getsize(path) > 2 * 1024 * 1024:
+            raise ValueError("too big to be a presets file")
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, UnicodeError, json.JSONDecodeError) as e:
+        raise ValueError(str(e))
+    if not isinstance(data, dict) or data.get("kind") != PRESETS_FILE_KIND or not isinstance(data.get("presets"), list):
+        raise ValueError("not a tidy presets file")
+    known = {w["id"] for w in WORKFLOWS}
+    out = []
+    for p in data["presets"]:
+        if not isinstance(p, dict) or not isinstance(p.get("name"), str) or not p["name"].strip():
+            continue
+        rules = p.get("rules") if isinstance(p.get("rules"), dict) else {}
+        entry = {"name": p["name"].strip()[:80],
+                 "rules": {k: rules[k] if isinstance(rules.get(k), str) else "" for k in RULE_KEYS}}
+        if p.get("workflow") in known:
+            entry["workflow"] = p["workflow"]
+        out.append(entry)
+    return out
+
+
+def import_presets(settings, presets, replace=True):
+    """Add presets read by read_presets_file to your own. One with a name you already have replaces yours
+    (replace=True) or is left out. Returns (how many were added, how many replaced one of yours)."""
+    have = {n.lower() for n in preset_names(settings)}
+    added = replaced = 0
+    for p in presets:
+        if p["name"].lower() in have:
+            if not replace:
+                continue
+            replaced += 1
+        else:
+            added += 1
+        have.add(p["name"].lower())
+        save_preset(settings, p["name"], p["rules"], p.get("workflow"))
+    return added, replaced
 
 
 def delete_preset(settings, name):
