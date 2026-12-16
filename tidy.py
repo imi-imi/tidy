@@ -24,7 +24,7 @@ import webbrowser
 import tkinter.font as tkfont
 from tkinter import ttk, filedialog
 
-APP_VERSION = "1.6.3"   # keep in step with the VERSION file
+APP_VERSION = "1.7.0"   # keep in step with the VERSION file
 TAGLINE = "Made for creatives. Handy for everyone."
 REPO_URL = "https://github.com/imi-imi/tidy"
 PROFILE_URL = "https://github.com/imi-imi"
