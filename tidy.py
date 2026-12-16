@@ -4351,50 +4351,6 @@ def place_window(saved, areas, frame=(0, 40)):
 RESIZE_FRAME_MS = 33  # while you drag the window edge, tidy lays itself out at most this often (about 30 times a second)
 
 
-class hold_drawing:
-    """Windows: show a change all at once instead of piece by piece. While a page is being rearranged
-    (e.g. switching Stacked / Columns), Windows would show each card as it moves, so for a moment the
-    window looked broken. This stops the window drawing until the new layout is done, then draws it once.
-    Elsewhere it does nothing."""
-
-    def __init__(self, window):
-        self.window = window
-        self.hwnd = None
-        if os.name == "nt":
-            try:
-                self.hwnd = int(window.wm_frame(), 16)
-            except (tk.TclError, ValueError):
-                pass
-
-    def _send(self, on):
-        import ctypes
-        ctypes.windll.user32.SendMessageW(self.hwnd, 0x000B, bool(on), 0)  # WM_SETREDRAW
-
-    def __enter__(self):
-        if self.hwnd:
-            try:
-                self._send(False)
-            except Exception:
-                self.hwnd = None
-        return self
-
-    def __exit__(self, *exc):
-        if not self.hwnd:
-            return False
-        try:
-            self.window.update_idletasks()  # lay out and draw the new page while nothing shows
-        finally:
-            try:
-                import ctypes
-                self._send(True)
-                # RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
-                ctypes.windll.user32.RedrawWindow(self.hwnd, None, None, 0x1 | 0x4 | 0x80 | 0x100 | 0x400)
-            except Exception:
-                pass
-        self.window.update_idletasks()  # Tk paints what Windows just asked for, in one pass
-        return False
-
-
 def stop_full_repaints(window):
     """Windows only. Tk's window classes ask Windows to repaint every widget whenever a window changes
     size, even widgets that didn't move, so each step of dragging the window edge repainted all of tidy.
@@ -4682,8 +4638,7 @@ class App(tk.Tk):
         # only the page you're looking at changes now; the others catch up when you open them,
         # so the window redraws once instead of three times
         if not self.home_showing:
-            with hold_drawing(self):
-                self.current_tab().arrange(layout)
+            self.current_tab().arrange(layout)
         # remember it once the new layout is on screen (saving the settings file is slower than the switch)
         self.after(200, lambda: update_settings(self.settings, lambda s: s.update(layout=layout)))
 
