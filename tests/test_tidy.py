@@ -999,7 +999,7 @@ class DuplicateTests(unittest.TestCase):
         c = self.make("small.png", b"abc")
         d = self.make("Old/small copy.png", b"abc")
         self.make("other.png", b"abd")  # same size, different contents
-        self.make("other2.fbx", big[:-1] + b"!")  # differs only after the first 64 KB
+        self.make("other2.fbx", big[:-1] + bytes([big[-1] ^ 1]))  # differs only after the first 64 KB (always: the last byte is flipped)
         self.make("empty1.txt", b"")
         self.make("empty2.txt", b"")  # empty files aren't copies
         groups = [g for _k, g in tidy.find_duplicates(tidy.files_in_folder(self.dir, True))]
