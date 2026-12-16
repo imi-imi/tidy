@@ -16,8 +16,8 @@ def timed(layout):
     t1 = time.perf_counter()
     app.update_idletasks()
     t2 = time.perf_counter()
-    app.after(1, lambda: log.write(f"SWITCH {layout}: code {1000*(t1-t0):.0f} ms, layout {1000*(t2-t1):.0f} ms, "
-                                   f"until idle {1000*(time.perf_counter()-t0):.0f} ms\n") or log.flush())
+    app.after(1, lambda: print(f"SWITCH {layout}: code {1000*(t1-t0):.0f} ms, layout {1000*(t2-t1):.0f} ms, "
+                               f"until idle {1000*(time.perf_counter()-t0):.0f} ms", flush=True))
 
 
 app.set_layout = timed

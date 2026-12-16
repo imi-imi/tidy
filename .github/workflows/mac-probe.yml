@@ -8,10 +8,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+        ref: [main, fix/mac-freeze-2]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: git fetch origin fix/mac-freeze-2 && git checkout FETCH_HEAD -- tidy.py
+      - run: git fetch origin ${{ matrix.ref }} && git checkout FETCH_HEAD -- tidy.py
         shell: bash
       - uses: actions/setup-python@v5
         with:

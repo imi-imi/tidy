@@ -23,6 +23,7 @@ def click(px, py):
 with mss.mss() as sct:
     scale = sct.monitors[1]["width"] / (sct.monitors[1]["width"])  # logical coordinates
     region = {"left": x, "top": y, "width": w, "height": h}
+    click(*d["columns"]); time.sleep(1.5)  # first click on a Mac only brings the window forward
     for n, which in enumerate(["stacked", "columns", "stacked", "columns"]):
         frames = []
         click(*d[which])
@@ -39,7 +40,7 @@ with mss.mss() as sct:
             last = small
         print(f"CLICK {which}: {len(frames)} frames in 1.2 s, {len(kept)} different, at "
               + ", ".join(f"{1000*t:.0f}ms" for t, _ in kept), flush=True)
-        if n < 2:
+        if True:
             thumbs = [im.resize((480, int(480 * im.height / im.width))) for _, im in kept[:8]]
             sheet = Image.new("RGB", (480 * min(4, len(thumbs)), thumbs[0].height * ((len(thumbs) + 3) // 4)), "white")
             for i, t in enumerate(thumbs):
