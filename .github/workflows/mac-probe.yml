@@ -1,20 +1,33 @@
-name: Mac test build of the freeze fix (temporary)
+name: Layout switch probe (temporary)
 on:
   push:
     branches: [probe/mac-freeze-2]
 jobs:
-  build:
-    runs-on: macos-latest
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: fix/mac-freeze-2
+      - run: git fetch origin fix/mac-freeze-2 && git checkout FETCH_HEAD -- tidy.py
+        shell: bash
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: PYTHON=python bash tools/build_mac.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tidy-mac-freeze-fix-test
-          path: dist/tidy.dmg
-          retention-days: 14
+      - run: python -m pip install --quiet tkinterdnd2 certifi pillow mss
+      - if: runner.os == 'macOS'
+        run: brew install cliclick
+      - name: Probe
+        shell: bash
+        timeout-minutes: 6
+        run: |
+          OUT="$RUNNER_TEMP/lp"; mkdir -p "$OUT"
+          if [ "$RUNNER_OS" = macOS ]; then S="$HOME/Library/Application Support/tidy"; else S="$APPDATA/tidy"; fi
+          mkdir -p "$S"; echo '{"workflow": "general", "check_updates": false}' > "$S/settings.json"
+          python probe/layout_driver.py "$OUT" &
+          sleep 12
+          cat "$OUT/coords.json"; echo
+          python probe/layout_watch.py "$OUT"
+          sleep 1; cat "$OUT/layout.log"
