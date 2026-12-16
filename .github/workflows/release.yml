@@ -61,6 +61,15 @@ jobs:
           python tools/make_version_info.py
           python -m PyInstaller --onefile --windowed --clean --noconfirm --name tidy --icon assets/tidy.ico --version-file version_info.txt tidy.py
 
+      - name: Make sure the new tidy.exe opens
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\tidy.exe -ArgumentList '--self-check', "$PWD\check.txt" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output "tidy.exe did not finish in 2 minutes"; exit 1 }
+          $result = (Get-Content check.txt -Raw).Trim()
+          Write-Output $result
+          if ($result -ne 'ok') { Write-Output "tidy's self-check failed"; exit 1 }
+
       - name: Keep a copy on the run page
         uses: actions/upload-artifact@v4
         with:

@@ -26,6 +26,6 @@ This program will not transfer any information to other networked systems unless
 
 tidy works only with files on your own computer. Its network actions are:
 
-- **Update check:** when tidy starts, it asks GitHub (api.github.com) once for the version number of the newest release. Nothing about you or your files is sent. If a newer version exists, a small "tidy X is out" link appears at the bottom of the window. If you're offline, nothing happens. To turn it off, add `"check_updates": false` to `settings.json` (in `%APPDATA%\tidy` on Windows, `~/Library/Application Support/tidy` on a Mac).
+- **Update check:** when tidy starts, it asks GitHub (api.github.com) once for the version number of the newest release. Nothing about you or your files is sent. If a newer version exists, a small "tidy X is out" link appears at the bottom of the window. If you're offline, nothing happens. To turn it off, open **About** and untick **Check for updates when tidy opens**.
 - **Update now:** only when you click **Update now** in the update window, tidy downloads the new tidy.exe or tidy.dmg from this project's GitHub release, checks it's the exact file published there, and swaps it in for your copy. Nothing is sent about you or your files.
 - **Links in the About window:** the **View on GitHub** button opens this project's page, and the **github.com/imi-imi** link opens the author's GitHub profile, in your web browser when you click them.

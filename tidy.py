@@ -22,7 +22,7 @@ import time
 import tkinter as tk
 import webbrowser
 import tkinter.font as tkfont
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog
 
 APP_VERSION = "1.6.3"   # keep in step with the VERSION file
 TAGLINE = "Made for creatives. Handy for everyone."
@@ -308,6 +308,13 @@ def install_update(target, url, sha256=None, size=None, progress=None):
             swap_in(target, staged)
         finally:
             remove_path(staged)
+
+
+def can_update_in_place(target, asset):
+    """Update now is offered only when tidy can swap itself (target) AND GitHub lists a checksum for the
+    download (asset = (url, sha256, size)), so the new file can be checked before it replaces this one.
+    Otherwise it's the plain Download button."""
+    return bool(target and asset and asset[1])
 
 
 def restart_into(target):
@@ -755,7 +762,26 @@ def safe_name(name, fallback):
     return name or fallback
 
 
-FRAME_RE = re.compile(r"^(.+?)(\.\d+)$")  # image sequences: Barrel.0001.exr, shot_plate.1001.exr
+# Image sequences: Barrel.0001.exr, shot_plate.1001.exr. A frame number has 3 digits or more, so the ".5" in
+# "report 2.5.pdf" and the ".03" in "at 17.12.03.jpeg" are left alone as part of the name.
+FRAME_RE = re.compile(r"^(.+?)(\.\d{3,})$")
+DOUBLE_EXTS = (".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst")  # endings that count as one extension
+MAX_NAME = 255  # the longest name Windows and Macs allow for one file or folder
+
+
+def split_ext(filename):
+    """os.path.splitext, but backup.tar.gz splits into backup + .tar.gz (so a suffix doesn't land in the middle)."""
+    low = filename.lower()
+    for double in DOUBLE_EXTS:
+        if low.endswith(double) and len(filename) > len(double):
+            return filename[:-len(double)], filename[-len(double):]
+    return os.path.splitext(filename)
+
+
+def too_long(name):
+    """True if a file or folder name is longer than the computer allows (Windows counts characters,
+    Macs count bytes, so accents and emoji weigh more there)."""
+    return (len(name) if os.name == "nt" else len(name.encode("utf-8", "surrogatepass"))) > MAX_NAME
 
 
 def rename_file(filename, r, path=None, date_from=DEFAULT_DATE_SOURCE, n=None, total=1, keep_frame=True):
@@ -763,7 +789,7 @@ def rename_file(filename, r, path=None, date_from=DEFAULT_DATE_SOURCE, n=None, t
     (date_from: "taken", "modified", "created" or "today", see DATE_SOURCES).
     n of total: this file's number for Rename all (keep_frame False: it's not part of an image sequence).
     A frame number before the extension stays at the end: plate.1001.exr + _v001 = plate_v001.1001.exr"""
-    stem, ext = os.path.splitext(filename)
+    stem, ext = split_ext(filename)
     m = FRAME_RE.match(stem) if keep_frame else None
     base, frame = (m.group(1), m.group(2)) if m else (stem, "")
     date = date_for(path, date_from) if path and any(DATE_TOKEN in (v or "") for v in r.values()) else None
@@ -776,7 +802,7 @@ def rename_file(filename, r, path=None, date_from=DEFAULT_DATE_SOURCE, n=None, t
 def numbering(paths, r):
     """For Rename all: (paths in numbering order, {path: (n, total, keep_frame)}). Only items that exist
     get a number. The frames of one image sequence (plate.1001.exr, plate.1002.exr) share one number and
-    keep their frame numbers; a lone file whose name just ends in .03 (like "at 17.12.03.jpeg") doesn't."""
+    keep their frame numbers; a lone file whose name just ends in numbers (like "scan.2024.jpeg") doesn't."""
     if not renames_all(r):
         return list(paths), {}
     ordered = number_order(paths, r)
@@ -786,7 +812,7 @@ def numbering(paths, r):
             continue
         k = p
         if os.path.isfile(p):
-            stem, ext = os.path.splitext(os.path.basename(p))
+            stem, ext = split_ext(os.path.basename(p))
             m = FRAME_RE.match(stem)
             if m:
                 k = (os.path.normcase(os.path.dirname(p)), m.group(1).lower(), ext.lower())
@@ -996,20 +1022,83 @@ def move_file(src, dst, stop=None):
         raise
 
 
+def path_key(p):
+    """How a path is compared with another: Windows and Macs don't tell capitals apart, so neither does this."""
+    k = os.path.normcase(os.path.normpath(p))
+    return k.lower() if IS_MAC else k
+
+
+class Hop(tuple):
+    """A log item for a short stop at a temporary name (see plan_steps). Undo treats it like any other step;
+    it just isn't counted as one of the user's items."""
+
+
+def real_steps(log):
+    """How many of the user's items a log holds (temporary-name hops left out)."""
+    return sum(not isinstance(step, Hop) for step in log)
+
+
+def plan_steps(plan):
+    """The order to do a list of (src, dst) renames/moves in, so names that are about to be given up are free
+    in time. Renaming shot_001 to shot_002 while shot_002 becomes shot_003 does shot_002 first. When items trade
+    names in a circle (a becomes b, b becomes a), one of them steps aside to a temporary name first.
+    Returns [(is_hop, index into plan)]: a hop moves that item to its temporary name; the item's own step comes
+    later. Items keep their order wherever that's possible."""
+    first = {}
+    for i, (src, dst) in enumerate(plan):
+        if path_key(src) != path_key(dst):
+            first.setdefault(path_key(src), i)
+    steps, state, hopped = [], [0] * len(plan), set()  # state: 0 not looked at, 1 waiting for a name, 2 done
+    for start in range(len(plan)):
+        stack = [start] if not state[start] else []
+        while stack:
+            i = stack[-1]
+            if not state[i]:
+                state[i] = 1
+                holder = first.get(path_key(plan[i][1]))  # the item that has the name this one wants
+                if holder is not None and holder != i:
+                    if not state[holder]:
+                        stack.append(holder)  # it goes first
+                        continue
+                    if state[holder] == 1 and holder not in hopped:  # a circle: it steps aside
+                        hopped.add(holder)
+                        steps.append((True, holder))
+            stack.pop()
+            state[i] = 2
+            steps.append((False, i))
+    return steps
+
+
 def run_plan(plan, copying=False, stop=None, progress=None):
-    """Do (src, dst) moves/renames/copies one at a time. stop() is checked between files (and inside big
-    copies), so a cancelled run never leaves a file half done. progress(done, total) is called as it goes.
+    """Do (src, dst) moves/renames/copies one at a time, in the order plan_steps gives (so renames that hand
+    names to each other work). stop() is checked between files (and inside big copies), so a cancelled run
+    never leaves a file half done, and never while an item waits under a temporary name.
+    progress(done, total) is called as it goes.
     Returns (log, errors, stopped); log holds (src, dst, was_copy) for what really happened, for Undo."""
     log, errors, stopped = [], [], False
-    for i, (src, dst) in enumerate(plan):
-        if stop and stop():
+    steps = [(False, i) for i in range(len(plan))] if copying else plan_steps(plan)
+    parked, done = {}, 0  # parked: items waiting under a temporary name {index: (temporary path, its log item)}
+    for hop, i in steps:
+        src, dst = plan[i]
+        halt = None if parked else stop
+        if halt and halt():
             stopped = True
             break
         if progress:
-            progress(i, len(plan))
+            progress(done, len(plan))
+        now = src
         try:
+            if hop:
+                tmp = unique_path(src + ".tmp_rename")
+                os.rename(src, tmp)
+                parked[i] = (tmp, Hop((src, tmp, False)))
+                log.append(parked[i][1])
+                continue
+            done += 1
+            if i in parked:
+                now = parked[i][0]
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            if is_case_only_rename(src, dst):
+            if now == src and is_case_only_rename(src, dst):
                 if copying or src == dst:
                     continue
                 rename_case_only(src, dst)
@@ -1019,32 +1108,46 @@ def run_plan(plan, copying=False, stop=None, progress=None):
                     if os.path.isdir(src):
                         shutil.copytree(src, dst)
                     else:
-                        copy_file(src, dst, stop)
+                        copy_file(src, dst, halt)
                 else:
-                    move_file(src, dst, stop)
-            log.append((src, dst, copying))
+                    move_file(now, dst, halt)
+            parked.pop(i, None)
+            log.append((now, dst, copying))
         except Cancelled:
             stopped = True
             break
         except Exception as e:
             errors.append(f"{os.path.basename(src)}: {e}")
+            if i in parked:  # it couldn't get its new name: give it the old one back if that's still free
+                tmp, hop_item = parked.pop(i)
+                try:
+                    if os.path.lexists(src):
+                        raise FileExistsError(src)
+                    os.rename(tmp, src)
+                    log.remove(hop_item)
+                except OSError:
+                    errors[-1] += f" (it is now called {os.path.basename(tmp)})"
     if progress:
-        progress(len(log), len(plan))
+        progress(done if not stopped else real_steps(log), len(plan))
     return log, errors, stopped
 
 
 def find_clashes(plan, copying=False):
     """Work out where each (src, dst) will really end up, the same way App.execute does.
-    A name that is already taken (on disk, or by an earlier item in the plan) gets " (1)" added.
+    A name that is already taken (on disk, or by an earlier item in the plan) gets " (1)" added. A name
+    that another item in the plan is giving up is free (see plan_steps).
     Returns {src: final_dst} for only the items whose name clashes."""
-    key = lambda p: os.path.normcase(os.path.normpath(p))
-    gone, added, clashes = set(), set(), {}
+    key = path_key
+    # run_plan frees a name before another item takes it, so every name that's being given up counts as free
+    gone = set() if copying else {key(src) for src, dst in plan if key(src) != key(dst)}
+    added, clashes = set(), {}
+    order = range(len(plan)) if copying else [i for hop, i in plan_steps(plan) if not hop]
 
     def taken(p):
         k = key(p)
         return k in added or (k not in gone and os.path.exists(p))
 
-    for src, dst in plan:
+    for src, dst in (plan[i] for i in order):
         if is_case_only_rename(src, dst):  # same item, only the case changes: never a clash
             final = dst
         else:
@@ -2388,20 +2491,22 @@ class RuleBox:
         app = self.preset_btn.winfo_toplevel()
         rules = self.get()
         if not any(rules.values()):
-            messagebox.showinfo("Nothing to save", "Fill in at least one box first, then save it as a preset.")
+            tell(app, "✦  Presets", "Nothing to save yet", "Fill in at least one box first, then save it as a preset.")
             return
         d = TextDialog(app, "Save preset", "Name this preset (it's saved only on this computer):")
         if not d.result:
             return
         if d.result.lower() in (n.lower() for n in preset_names(app.settings)):
-            if not messagebox.askyesno("Replace preset", f'A preset called "{d.result}" already exists. Replace it?'):
+            if not ask_yes(app, "⚠  Replace preset", f'Replace the preset "{d.result}"?',
+                           "A preset with this name already exists.", yes="Replace"):
                 return
         update_settings(app.settings, lambda s: save_preset(s, d.result, rules, app.workflow))
         app.status.config(text=f'Saved preset "{d.result}"', style="Muted.TLabel")
 
     def delete_preset(self, name):
         app = self.preset_btn.winfo_toplevel()
-        if messagebox.askyesno("Delete preset", f'Delete the preset "{name}"?'):
+        if ask_yes(app, "⚠  Delete preset", f'Delete the preset "{name}"?',
+                   "Only the preset goes. Your files aren't touched.", yes="Delete"):
             update_settings(app.settings, lambda s: delete_preset(s, name))
             app.status.config(text=f'Deleted preset "{name}"', style="Muted.TLabel")
 
@@ -2457,6 +2562,7 @@ def tags_for(i, changed=False, extra=(), missing=False):
 
 
 MISSING = "Not found (moved, renamed or deleted)"
+TOO_LONG = f"New name is too long (over {MAX_NAME} characters)"
 
 
 class RowBuffer:
@@ -2654,7 +2760,7 @@ class UpdateDialog(tk.Toplevel):
         self.app, self.version, self.page_url = app, version, page_url
         self.target = install_target()
         self.asset = (files or {}).get(update_file() or "")
-        one_click = bool(self.target and self.asset)
+        one_click = can_update_in_place(self.target, self.asset)
         self.withdraw()
         # a dark see-through layer over the app, so the prompt clearly sits on top of it
         self.scrim = tk.Toplevel(app)
@@ -2921,6 +3027,25 @@ def ask_prompt(app, *args, **kw):
     return Prompt(app, *args, **kw).ask()
 
 
+def tell(app, badge, title, note=""):
+    """A short message with an OK button, in tidy's own style."""
+    ask_prompt(app, badge, title, (), note, (("OK", True),))
+
+
+def ask_yes(app, badge, title, note="", yes="Yes", no="Not now"):
+    """A yes/no question in tidy's own style. True only if the main (right) button was pressed."""
+    return bool(ask_prompt(app, badge, title, (), note, ((no, False), (yes, True)), cancel_value=False))
+
+
+def done_prompt(app, headline, errors):
+    """The message after a job: what was done, and the files that couldn't be (the first 15)."""
+    if not errors:
+        return tell(app, "✓  Done", headline)
+    more = f"\n...and {len(errors) - 15:,} more" if len(errors) > 15 else ""
+    tell(app, "⚠  Done, with problems", headline,
+         f"{len(errors):,} couldn't be done:\n" + "\n".join(errors[:15]) + more)
+
+
 class AboutDialog(Dialog):
     """Small themed 'About tidy' window."""
 
@@ -2955,6 +3080,11 @@ class AboutDialog(Dialog):
         link.bind("<Enter>", lambda _e: link.configure(style="AboutLinkHover.TLabel"))
         link.bind("<Leave>", lambda _e: link.configure(style="AboutLink.TLabel"))
 
+        self.check_updates = tk.BooleanVar(value=bool(parent.settings.get("check_updates", True)))
+        ttk.Checkbutton(body, text="Check for updates when tidy opens", variable=self.check_updates,
+                        command=lambda: update_settings(
+                            parent.settings, lambda s: s.update(check_updates=self.check_updates.get()))
+                        ).pack(anchor="w", pady=(16, 0))
         btns = ttk.Frame(body, style="CardIn.TFrame")
         btns.pack(fill="x", pady=(22, 0))
         ttk.Button(btns, text="View on GitHub", style="Card.TButton",
@@ -3090,7 +3220,8 @@ class FilePicker:
             return
         paths = files_in_folder(folder, self.recursive.get())
         if not paths:
-            messagebox.showinfo("Empty", "No files found in that folder.")
+            tell(self.row.winfo_toplevel(), "📁  Empty folder", "No files found in that folder",
+                 "" if self.recursive.get() else "Tick \"include subfolders\" to look inside its folders too.")
             return
         self.on_load(paths, False)
 
@@ -3298,19 +3429,22 @@ class Tab(ttk.Frame):
             self.refresh()
         self._last_key = key
 
-    def set_summary(self, text, missing=0, clashes=0, no_taken=0):
+    def set_summary(self, text, missing=0, clashes=0, no_taken=0, long=0):
         self.clashes = clashes
         if no_taken:
             text += (f"   ·   {no_taken} {'file has' if no_taken == 1 else 'files have'} no date taken, "
                      "so {date} uses date modified")
         if clashes:
             text += f"   ·   {clashes} {'name' if clashes == 1 else 'names'} already taken (shown in yellow)"
+        if long:
+            text += (f"   ·   {long} new {'name is' if long == 1 else 'names are'} too long "
+                     "(shown in yellow, will be skipped)")
         if missing:
             text += f"   ·   {missing} not found (shown in red, will be skipped)"
             self.missing_btn.pack(side="right", padx=(0, 10))
         else:
             self.missing_btn.pack_forget()
-        self.summary.config(text=text, style="Warn.TLabel" if (missing or clashes or no_taken) else "Summary.TLabel")
+        self.summary.config(text=text, style="Warn.TLabel" if (missing or clashes or no_taken or long) else "Summary.TLabel")
 
     def remove_missing(self):
         self.items = [p for p in self.items if os.path.exists(p)]
@@ -3330,6 +3464,10 @@ class Tab(ttk.Frame):
         if hasattr(self, "folder_bar"):
             self.update_folder_bar()
 
+    def add_items(self):
+        """Ctrl+O / Cmd+O: add files to this tab's list (Rename Folders adds a folder instead)."""
+        self.picker.pick_files(add=True)
+
     def schedule_refresh(self):
         """While typing, wait a moment and refresh once instead of on every key."""
         if getattr(self, "_pending", None):
@@ -3341,7 +3479,7 @@ class Tab(ttk.Frame):
             self.after_cancel(self._pending)
             self.refresh()
         if not self.plan:
-            messagebox.showinfo("Nothing to do", "Nothing would change. Load items and set some rules first.")
+            tell(self.app, "✦  Nothing to do", "Nothing would change", "Load items and set some rules first.")
             return
         if self.app.busy() or not self.confirm():
             return
@@ -3376,7 +3514,8 @@ class Tab(ttk.Frame):
         """The Confirm box. A big job gets a warning with how many files and gigabytes it goes through."""
         count, size = job_size([src for src, _dst in self.plan])
         if not is_big_job(count, size):
-            return messagebox.askyesno("Confirm", text)
+            title, _gap, note = text.partition("\n")
+            return ask_yes(self.app, "✦  Confirm", title, note.strip(), yes=f"{verb.capitalize()} {self.item_word}")
         return big_job_prompt(self.app, text.split("\n")[0], count, size, self.item_word, f"{verb.capitalize()} {self.item_word}",
                               extra=clash_note(self.clashes).strip())
 
@@ -3410,7 +3549,7 @@ class RenameFilesTab(Tab):
             return
         r = self.rules.get()
         date_from = self.rules.date_from()
-        missing = 0
+        missing = long = 0
         items, nums = numbering(self.items, r)  # Rename all: shown in the order they get numbered
         for i, p in enumerate(items):
             old = os.path.basename(p)
@@ -3420,6 +3559,11 @@ class RenameFilesTab(Tab):
                                  tags=tags_for(i, missing=True))
                 continue
             new = rename_file(old, r, p, date_from, *nums.get(p, (None, 1, True)))
+            if new != old and too_long(new):  # the computer would refuse it, so it's left out and pointed out
+                long += 1
+                t.insert("", "end", iid="F::" + p, text="  " + old, values=(TOO_LONG, os.path.dirname(p)),
+                                 tags=tags_for(i, extra=("clash",)))
+                continue
             if new != old:
                 self.plan.append((p, os.path.join(os.path.dirname(p), new)))
             t.insert("", "end", iid="F::" + p, text="  " + old,
@@ -3428,7 +3572,7 @@ class RenameFilesTab(Tab):
         clashes = find_clashes(self.plan)
         mark_clashes(t, "F::", clashes)
         no_taken = missing_date_taken(self.items, r, date_from)
-        self.set_summary(f"{len(self.plan)} of {len(self.items)} files will be renamed", missing, len(clashes), no_taken)
+        self.set_summary(f"{len(self.plan)} of {len(self.items)} files will be renamed", missing, len(clashes), no_taken, long)
 
 
 # ---------------------------------------------------------------- tab 2: rename folders
@@ -3456,6 +3600,8 @@ class RenameFoldersTab(Tab):
         if d:
             self.load([d], add=True)
 
+    add_items = add_folder  # Ctrl+O / Cmd+O
+
     def add_children(self):
         d = filedialog.askdirectory(title="Pick a parent folder - every folder inside it will be added")
         if not d:
@@ -3463,7 +3609,7 @@ class RenameFoldersTab(Tab):
         kids = sorted(os.path.join(d, n) for n in os.listdir(d)
                       if os.path.isdir(os.path.join(d, n)) and not n.startswith("."))
         if not kids:
-            messagebox.showinfo("Empty", "That folder has no folders inside it.")
+            tell(self.app, "📁  Empty folder", "That folder has no folders inside it")
             return
         self.load(kids, add=True)
 
@@ -3478,7 +3624,7 @@ class RenameFoldersTab(Tab):
             self.set_summary("")
             return
         r = self.rules.get()
-        missing = 0
+        missing = long = 0
         items, nums = numbering(self.items, r)  # Rename all: shown in the order they get numbered
         for i, p in enumerate(items):
             old = os.path.basename(p)
@@ -3488,6 +3634,11 @@ class RenameFoldersTab(Tab):
                                  tags=tags_for(i, missing=True))
                 continue
             new = safe_folder_name(apply_rename(old, r, file_date(p), "", *nums.get(p, (None, 1, True))[:2]) or old)
+            if new != old and too_long(new):
+                long += 1
+                t.insert("", "end", iid="D::" + p, text="  📁  " + old, values=(TOO_LONG, os.path.dirname(p)),
+                                 tags=tags_for(i, extra=("clash",)))
+                continue
             if new != old:
                 self.plan.append((p, os.path.join(os.path.dirname(p), new)))
             t.insert("", "end", iid="D::" + p, text="  📁  " + old,
@@ -3497,7 +3648,7 @@ class RenameFoldersTab(Tab):
         self.plan.sort(key=lambda sd: sd[0].count(os.sep), reverse=True)
         clashes = find_clashes(self.plan)
         mark_clashes(t, "D::", clashes)
-        self.set_summary(f"{len(self.plan)} of {len(self.items)} folders will be renamed", missing, len(clashes))
+        self.set_summary(f"{len(self.plan)} of {len(self.items)} folders will be renamed", missing, len(clashes), long=long)
 
 
 # ---------------------------------------------------------------- tab 3: create folders
@@ -4008,10 +4159,10 @@ class DuplicatesTab(Tab):
             return
         self.refresh()
         if self.held:
-            messagebox.showinfo("Scan first", "Press Start scan first, so tidy can find the duplicates.")
+            tell(self.app, "✦  Scan first", "Press Start scan first", "Then tidy can find the duplicates.")
             return
         if not self.extras:
-            messagebox.showinfo("Nothing to do", "No duplicates to clean up. Load files or a folder first.")
+            tell(self.app, "✦  Nothing to do", "No duplicates to clean up", "Load files or a folder first.")
             return
         if self.app.busy():
             return
@@ -4024,13 +4175,13 @@ class DuplicatesTab(Tab):
         if self.rules.where.get() == "folder":
             title = f"Move {copies} into a Duplicates folder?"
             if (big_job_prompt(self.app, title, count, size, "copies", "Move copies", extra=check or None) if big
-                    else messagebox.askyesno("Confirm", title + (f"\n\n{check}" if check else ""))):
+                    else ask_yes(self.app, "✦  Confirm", title, check, yes="Move copies")):
                 self.app.execute(self.plan, on_done=self.after_run)
             return
         title = f"Move {copies} to the {TRASH_NAME}?"
         back = f"You can put them back from the {TRASH_NAME} if you need them." + (f"\n\n{check}" if check else "")
         if not (big_job_prompt(self.app, title, count, size, "copies", f"Move to {TRASH_NAME}", extra=back) if big
-                else messagebox.askyesno("Confirm", f"{title}\n\n{back}")):
+                else ask_yes(self.app, "✦  Confirm", title, back, yes=f"Move to {TRASH_NAME}")):
             return
         extras = list(self.extras)
 
@@ -4065,9 +4216,7 @@ class DuplicatesTab(Tab):
                        + (f"\n\n{len(errors)} couldn't be moved." if errors else ""), (("OK", True),))
         else:
             msg = f"Done. {len(done)} {word(len(done))} moved to the {TRASH_NAME}."
-            if errors:
-                msg += f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15])
-            messagebox.showinfo("Finished", msg)
+            done_prompt(self.app, f"{len(done):,} {word(len(done))} moved to the {TRASH_NAME}", errors)
         self.app.status.config(text=("■  " if stopped else "✓  ") + msg.splitlines()[0],
                                style="Done.TLabel" if done and not stopped else "Muted.TLabel")
         if stopped:  # what's gone from its spot drops off the list; the rest stays for another go
@@ -4237,6 +4386,10 @@ def update_settings(settings, change):
     save_settings(fresh)
     settings.clear()
     settings.update(fresh)
+
+
+# Keyboard shortcuts: (key, what it does). With Ctrl on Windows and Cmd on a Mac, except Escape.
+SHORTCUTS = (("z", "undo"), ("Return", "go"), ("o", "open"), ("Escape", "cancel"))
 
 
 # ---------------------------------------------------------------- window size and place
@@ -4512,6 +4665,10 @@ class App(tk.Tk):
         for keys, d in ((("plus", "equal"), 1), (("minus",), -1)):
             for k in keys:
                 self.bind_all(f"<{mod}-{k}>", lambda _e, d=d: self.step_text_size(d))
+        for key, action in SHORTCUTS:
+            for k in {key, key.upper()} if len(key) == 1 else {key}:  # also with Caps Lock on
+                self.bind_all(f"<{mod}-{k}>" if key != "Escape" else "<Escape>",
+                              lambda e, a=action: self.shortcut(a, e), add="+")
         self._outside = None  # the Mac popup that a click elsewhere should close (see close_on_outside_click)
         self.bind_all("<ButtonPress>", self._click_anywhere, add="+")
         if IS_MAC:
@@ -4544,6 +4701,37 @@ class App(tk.Tk):
         except (tk.TclError, KeyError):
             pass
         self.after(500, self._watch_holds)
+
+    # ---- keyboard shortcuts (Ctrl on Windows, Cmd on a Mac): see SHORTCUTS
+    def shortcut(self, action, event=None):
+        """Run a keyboard shortcut, but only in the main window with no menu, prompt or dialog open."""
+        widget = getattr(event, "widget", None)
+        try:
+            if self.popup_open() or (isinstance(widget, tk.Misc) and widget.winfo_toplevel() is not self):
+                return None
+        except (tk.TclError, KeyError):
+            return None
+        typing = isinstance(widget, (tk.Entry, ttk.Entry))
+        tab = None if self.home_showing else self.current_tab()
+        if action == "undo":
+            if typing:  # in a text box Ctrl+Z belongs to the typing, never to the files
+                return None
+            self.undo()
+        elif action == "cancel":
+            if not self.job:
+                return None
+            self.cancel_job()
+        elif action == "go":
+            if tab is not None:
+                tab.go_btn.invoke()
+        elif action == "open":
+            if self.job:
+                return None
+            if tab is None:
+                self.home.pick_files()
+            else:
+                tab.add_items()
+        return "break"
 
     def show_about(self):
         """Open About, or bring it to the front if it's already open (the Mac menu bar can ask twice)."""
@@ -4875,7 +5063,7 @@ class App(tk.Tk):
                     t.remap(mapping)
             if self._closing:
                 return
-            n, total = len(log), len(plan)
+            n, total = real_steps(log), len(plan)
             past = {"Copying": "copied", "Renaming": "renamed"}.get(verb, "moved")
             if stopped:
                 head = f"Stopped. {n:,} of {total:,} items were {past}."
@@ -4892,13 +5080,15 @@ class App(tk.Tk):
                     ask_prompt(self, "■  Stopped", "Stopped before anything changed", (),
                                "Every file is just as it was." + problems, (("OK", True),))
             else:
-                msg = f"Done. {n} items {'copied' if copying else 'changed'}."
-                if errors:
-                    msg += f"\n\n{len(errors)} problems:\n" + "\n".join(errors[:15])
-                messagebox.showinfo("Finished", msg)
-                self.status.config(text="✓  " + msg.splitlines()[0], style="Done.TLabel" if log else "Muted.TLabel")
+                msg = f"Done. {n:,} {'item' if n == 1 else 'items'} {past}."
+                self.status.config(text="✓  " + msg, style="Done.TLabel" if log else "Muted.TLabel")
+                done_prompt(self, f"{n:,} {'item' if n == 1 else 'items'} {past}", errors)
             if on_done:
                 on_done(not stopped, [(s, d) for s, d, _c in log])
+            try:
+                self.focus_set()  # out of the text boxes, so Ctrl+Z (Undo Last Action) works straight away
+            except tk.TclError:
+                pass
 
         self.start_job(verb, len(plan), work, finish)
 
@@ -5062,7 +5252,7 @@ class App(tk.Tk):
             self.undo_btn.config(state="normal" if left else "disabled")
             if self._closing:
                 return
-            done = len(log) - len(left) - len(errors)
+            done = real_steps(log) - real_steps(left) - len(errors)
             stats = [(f"{done:,}", "undone")]
             problems = ""
             if errors:
@@ -5071,7 +5261,7 @@ class App(tk.Tk):
                 problems = "\n\nThese stayed as they are:\n" + "\n".join(errors[:8]) + more
             if stopped:
                 stats.append((f"{len(left):,}", "not yet"))
-                self.status.config(text=f"■  Undo stopped. {done:,} of {len(log):,} undone.", style="Muted.TLabel")
+                self.status.config(text=f"■  Undo stopped. {done:,} of {real_steps(log):,} undone.", style="Muted.TLabel")
                 ask_prompt(self, "■  Stopped", "Undo stopped safely", stats,
                            "Nothing was left half done. Press Undo Last Action again to put back the rest."
                            + problems, (("OK", True),))
@@ -5084,5 +5274,53 @@ class App(tk.Tk):
 
         self.start_job("Undoing", len(log), work, finish)
 
+def self_check(report=None):
+    """Open tidy, visit every page in every theme and both layouts, load a few files and close again, without
+    touching your real settings or files. `tidy --self-check [report file]` runs it; the automatic checks use it
+    to make sure a freshly built tidy.exe or tidy.app really opens. Returns 0 if all went well."""
+    import tempfile
+    import traceback
+    global settings_path
+    folder = tempfile.mkdtemp(prefix="tidy-check-")
+    real_settings_path, result = settings_path, "ok"
+    settings_path = lambda: os.path.join(folder, "settings.json")
+    try:
+        save_settings({"workflow": DEFAULT_WORKFLOW, "check_updates": False})
+        files = []
+        for name in ("Barrel_01.fbx", "Barrel_02.fbx", "T_Barrel.png", "Copy of T_Barrel.png"):
+            files.append(os.path.join(folder, name))
+            with open(files[-1], "w") as f:
+                f.write("same" if name.endswith(".png") else name)
+        app = App()
+        app.update()
+        for view in ("dark", "light", "grey"):
+            app.set_view(view)
+            for layout in LAYOUTS:
+                app.show_home()
+                app.update()
+                for i, tab in enumerate(app.tabs):
+                    app.show_tab(i)
+                    app.set_layout(layout)
+                    tab.load(list(files), False)
+                    app.update()
+        app.show_about()
+        app.update()
+        app.destroy()
+    except BaseException:
+        result = traceback.format_exc()
+    finally:
+        settings_path = real_settings_path
+        shutil.rmtree(folder, ignore_errors=True)
+    if report:
+        with open(report, "w", encoding="utf-8") as f:
+            f.write(result)
+    elif result != "ok":
+        sys.stderr.write(result)
+    return 0 if result == "ok" else 1
+
+
 if __name__ == "__main__":
+    if "--self-check" in sys.argv[1:]:
+        rest = sys.argv[sys.argv.index("--self-check") + 1:]
+        sys.exit(self_check(rest[0] if rest else None))
     App().mainloop()

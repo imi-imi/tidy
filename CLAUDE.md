@@ -13,6 +13,7 @@ python tidy.py                                   # run the app (Python 3.8+, std
 python -m unittest discover tests                # all tests (CI runs this on Windows, Ubuntu, macOS, Python 3.12)
 python -m unittest tests.test_tidy.RenameTests   # one test class
 python -m unittest tests.test_tidy.RenameTests.test_prefix   # one test
+python tidy.py --self-check                      # open every page in every theme and layout, then close (needs a display)
 bash tools/build_mac.sh                          # Mac build -> dist/tidy.dmg (macOS only)
 python tools/make_images.py                      # regenerate embedded UI images (needs pillow, cairocffi)
 ```
@@ -48,7 +49,7 @@ Every new screen, panel, popup or control must look like the rest of tidy. Use t
 
 - **Colors:** only from `C` (filled from `PALETTES` by `set_theme`), never hard-coded hex. Check new UI in all three themes (Dark, Light, Deep Slate) and after switching theme live.
 - **Panels:** `card()` for rounded panels with a title and hint. Reuse the named ttk styles (`Accent.TButton`, `Card.TButton`, `Ghost.TButton`, `CardHint.TLabel`, `Muted.TLabel`, ...) before adding a new one; new styles go in `set_theme` so they recolor with the theme.
-- **Questions and menus:** `ask_prompt()` (the `Prompt` class) for questions and confirmations, `PopupMenu` for dropdowns and right-click menus. Not `messagebox` or `tk.Menu`. The remaining `messagebox` calls are older code waiting to be switched over, not a pattern to copy.
+- **Questions and menus:** `ask_prompt()` (the `Prompt` class) for questions and confirmations, `PopupMenu` for dropdowns and right-click menus. Not `messagebox` or `tk.Menu`. For the common cases use the short helpers `tell()` (a message with OK), `ask_yes()` (yes/no) and `done_prompt()` (after a job).
 - **Popups:** build borderless popups on `popup_panel()` and call `round_corners()`, like `Prompt` and `UpdateDialog` do, so corners are rounded on both Windows and Mac.
 - **Text size:** body text (lists, boxes, labels, hints) uses `fs()` so the Aa slider scales it. Buttons, tabs, header and menus use `pt()`.
 - **Layouts:** new tab content must work in both Columns and Stacked layouts (`Tab.arrange`) and at the minimum window size (`WINDOW_MIN`).
@@ -65,4 +66,4 @@ Every new screen, panel, popup or control must look like the rest of tidy. Use t
 
 - `VERSION` and `APP_VERSION` in `tidy.py` must match. A release PR changes only these two lines (see "Publish tidy X.Y.Z" commits).
 - When `VERSION` changes on `main`, `.github/workflows/release.yml` runs the tests, builds `tidy.exe` and `tidy.dmg`, and publishes GitHub Release `vX.Y.Z`. So don't bump `VERSION` unless asked to publish.
-- `.github/workflows/tests.yml` also builds the Mac app on every PR and checks it opens without crashing.
+- `.github/workflows/tests.yml` also builds the Mac app and `tidy.exe` on every PR and runs `--self-check` on them, so a build that can't open never ships.
