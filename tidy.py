@@ -1563,6 +1563,21 @@ FILE_TYPES = [
                  "*.FBX *.OBJ *.BLEND *.GLTF *.GLB *.UASSET"),
 ]
 PRESET_FILE_TYPES = [("tidy presets", "*.json"), ("All files", "*")]
+
+
+def file_types():
+    """The file type filters for the Select Files window.
+    On Mac, Tk lets you pick only files that match one of the filters (it lumps them together and
+    ignores "All files"), so PDFs, Word and Excel files showed greyed out. So Mac gets no filter at all,
+    and every file can be picked. Windows keeps the list, with "All files" picked first."""
+    return [] if IS_MAC else FILE_TYPES
+
+
+def ask_files(title="Select files"):
+    """Show the Select Files window and return the picked paths (empty if nothing was picked)."""
+    types = file_types()
+    kw = {"filetypes": types} if types else {}
+    return list(filedialog.askopenfilenames(title=title, **kw) or [])
 JUNK = {"desktop.ini", "thumbs.db", ".ds_store"}
 
 
@@ -3352,9 +3367,9 @@ class FilePicker:
         ttk.Button(row, text="Clear List", command=lambda: on_load([], False)).pack(side="right", padx=(0, 10))
 
     def pick_files(self, add=False):
-        paths = filedialog.askopenfilenames(title="Select files", filetypes=FILE_TYPES)
+        paths = ask_files()
         if paths:
-            self.on_load(list(paths), add)
+            self.on_load(paths, add)
 
     def pick_folder(self):
         folder = filedialog.askdirectory(title="Pick a folder - every file inside will be loaded")
@@ -4457,10 +4472,10 @@ class HomePage(ttk.Frame):
         self.drop_btn.pack()
 
     def pick_files(self):
-        paths = filedialog.askopenfilenames(title="Select files", filetypes=FILE_TYPES)
+        paths = ask_files()
         if paths:
             self.app.show_tab(0)
-            self.app.files_tab.load(list(paths), False)
+            self.app.files_tab.load(paths, False)
 
     def ask(self, paths):
         """Files were dropped on Home: ask which tool they're for."""

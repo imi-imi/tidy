@@ -11,6 +11,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
@@ -181,6 +182,17 @@ class UpdateCheckTests(unittest.TestCase):
             self.assertIsNone(tidy.fetch_latest(timeout=1))
         finally:
             urllib.request.urlopen = real
+
+
+class FileTypeFilterTests(unittest.TestCase):
+    def test_all_files_comes_first_on_windows(self):
+        with mock.patch.object(tidy, "IS_MAC", False):
+            self.assertEqual(tidy.file_types()[0], ("All files", "*"))
+
+    def test_mac_has_no_filter_so_any_file_can_be_picked(self):
+        # Tk on Mac only lets you pick files that match the listed types, so PDFs were greyed out.
+        with mock.patch.object(tidy, "IS_MAC", True):
+            self.assertEqual(tidy.file_types(), [])
 
 
 class FolderListingTests(unittest.TestCase):
