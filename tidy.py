@@ -2064,6 +2064,34 @@ def popup_panel(win, expand=False):
     return inner
 
 
+def own_window(win, owner):
+    """Windows: make a borderless popup belong to tidy's window, so Windows always keeps it in front of
+    tidy (a click on tidy can't hide it) and hides it with tidy when tidy is minimized. Ignored elsewhere
+    (a Mac uses transient(), and Tk can't do this for a borderless window on Windows)."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        win.update_idletasks()
+        hwnd = user32.GetParent(win.winfo_id())
+        top = int(owner.wm_frame(), 16)
+        setter = getattr(user32, "SetWindowLongPtrW", None) or user32.SetWindowLongW
+        setter.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p)
+        setter(hwnd, -8, top)  # -8 = GWLP_HWNDPARENT, the window's owner
+    except Exception:
+        pass
+
+
+def close_x(parent, on_click, F):
+    """The small ✕ at the top right of a popup. It turns red under the mouse, like the ✕ in tidy's menus."""
+    x = tk.Label(parent, text="✕", bg=C["card"], fg=C["muted"], font=(F, pt(11)), padx=4, cursor="hand2")
+    x.bind("<Enter>", lambda _e: x.configure(fg=C["red"]))
+    x.bind("<Leave>", lambda _e: x.configure(fg=C["muted"]))
+    x.bind("<Button-1>", lambda _e: on_click())
+    return x
+
+
 def round_corners(win):
     """Windows 11: ask Windows to round the corners of a small popup window. Ignored elsewhere."""
     if os.name != "nt":
@@ -2777,6 +2805,9 @@ class Dialog(tk.Toplevel):
 
     def hold(self):
         """Call last in __init__, once the dialog is laid out and placed."""
+        master = self.master.winfo_toplevel()
+        if hasattr(master, "keep_on_top") and self not in master._on_top:
+            master.keep_on_top(self)
         try:
             self.grab_set()
         except tk.TclError:  # not on screen yet (a Mac can take a moment): try again shortly
@@ -2930,7 +2961,7 @@ class UpdateDialog(tk.Toplevel):
             self.scrim.attributes("-alpha", 0.45)
         except tk.TclError:
             pass
-        self.scrim.bind("<Button-1>", lambda _e: self.close())
+        self.scrim.bind("<Button-1>", lambda _e: app.bring_popups_up(force=True))  # stays open: only ✕ or a button closes it
         self.overrideredirect(True)
         key = key_color(C["bg"])
         self.configure(bg=key)
@@ -2945,7 +2976,10 @@ class UpdateDialog(tk.Toplevel):
         panel = popup_panel(self, expand=True)
         body = ttk.Frame(panel, style="CardIn.TFrame", padding=(24, 20))
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text="⬆  New version", style="Badge.TLabel").pack(anchor="w")
+        head = ttk.Frame(body, style="CardIn.TFrame")
+        head.pack(fill="x")
+        ttk.Label(head, text="⬆  New version", style="Badge.TLabel").pack(side="left")
+        close_x(head, self.close, app.F).pack(side="right", anchor="n")
         top = ttk.Frame(body, style="CardIn.TFrame")
         top.pack(fill="x", pady=(14, 0))
         ttk.Label(top, image=app.logo_imgs["64"], style="Card.TLabel").pack(side="left")
@@ -2984,10 +3018,11 @@ class UpdateDialog(tk.Toplevel):
         self.scrim.deiconify()
         self.deiconify()
         round_corners(self)  # Windows 11's soft corners and drop shadow
+        app.keep_on_top(self.scrim, self)  # never hidden behind tidy, until ✕ or a button closes it
         self.lift()
         self.focus_force()
-        if IS_MAC:  # a click outside the prompt (on the dimmed app) means Later, like on Windows
-            app.close_on_outside_click(self, self.close, self.place_over_app)
+        if IS_MAC:  # no grab on a Mac; a click outside the prompt brings it back to the front
+            app.close_on_outside_click(self, None, self.place_over_app)
         else:
             self.grab_set()
 
@@ -3010,6 +3045,8 @@ class UpdateDialog(tk.Toplevel):
             self.grab_release()
         except tk.TclError:
             pass
+        if IS_MAC and (self.app._outside or (None,))[0] is self:
+            self.app._outside = None
         self.scrim.destroy()
         self.destroy()
 
@@ -3116,7 +3153,10 @@ class Prompt(tk.Toplevel):
         wrap = int(320 * TEXT["factor"])  # wider with bigger text, so lines break in the same places
         body = ttk.Frame(panel, style="CardIn.TFrame", padding=(20, 16))
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text=badge, style="Badge.TLabel").pack(anchor="w")
+        head = ttk.Frame(body, style="CardIn.TFrame")
+        head.pack(fill="x")
+        ttk.Label(head, text=badge, style="Badge.TLabel").pack(side="left")
+        close_x(head, lambda: self.close(self.cancel_value), app.F).pack(side="right", anchor="n")
         ttk.Label(body, text=title, style="PromptTitle.TLabel", wraplength=wrap, justify="left").pack(anchor="w", pady=(10, 0))
         if stats:  # big numbers side by side, each with a small word under it
             row = ttk.Frame(body, style="CardIn.TFrame")
@@ -3144,10 +3184,11 @@ class Prompt(tk.Toplevel):
         self.scrim.deiconify()
         self.deiconify()
         round_corners(self)
+        app.keep_on_top(self.scrim, self)  # never hidden behind tidy, until ✕ or a button closes it
         self.lift()
         self.focus_force()
         if IS_MAC:  # never grab a borderless window on a Mac (it can slip behind tidy and freeze it)
-            app.close_on_outside_click(self, lambda: self.close(self.cancel_value), self.place_over_app)
+            app.close_on_outside_click(self, None, self.place_over_app)  # a click outside brings it back up
         else:
             self.grab_set()
 
@@ -4924,6 +4965,8 @@ class App(tk.Tk):
                               lambda e, a=action: self.shortcut(a, e), add="+")
         self._outside = None  # the Mac popup that a click elsewhere should close (see close_on_outside_click)
         self.bind_all("<ButtonPress>", self._click_anywhere, add="+")
+        self._on_top, self._on_top_watch = [], False  # popups kept in front of tidy (see keep_on_top)
+        self.bind("<Activate>", self.bring_popups_up, add="+")
         if IS_MAC:
             self.after(500, self._watch_holds)
         if IS_MAC:  # the "About tidy" item in the Mac menu bar opens tidy's own About window
@@ -4934,8 +4977,52 @@ class App(tk.Tk):
     # clicking the main window pushes the borderless popup behind it, out of sight, while its grab stays,
     # so every click after that is ignored and tidy looks frozen. So on a Mac popups don't grab;
     # instead any click outside the open popup closes it.
+    # close=None: a popup that stays open (the update prompt, questions): a click outside brings it back up.
     def close_on_outside_click(self, win, close, bring_front=None):
         self._outside = (win, close, bring_front or win.lift)
+
+    # ---- popups that stay in front of tidy (the update prompt, questions, dialogs) until you close them
+    # Clicking tidy's window, the update link or switching apps and back could leave a popup hidden behind
+    # tidy, with no way to get it back. Windows keeps a popup it knows belongs to tidy in front of it
+    # (own_window), and on both systems a quick check puts it back on top if it ever ends up behind.
+    def keep_on_top(self, *wins):
+        """Keep these windows in front of tidy's window, in this order (a dim layer first, then the popup)."""
+        self._on_top = [w for w in self._on_top if w.winfo_exists()] + list(wins)
+        for w in wins:
+            if w.overrideredirect():
+                own_window(w, self)
+        if not self._on_top_watch:
+            self._on_top_watch = True
+            self.after(250, self._watch_on_top)
+
+    def bring_popups_up(self, e=None, force=False):
+        """Put any open popup back in front of tidy, just above tidy's window (never above other apps)."""
+        if e is not None and e.widget is not self:
+            return
+        self._on_top = [w for w in self._on_top if w.winfo_exists()]
+        below = self
+        for w in self._on_top:
+            try:
+                if not w.winfo_viewable():
+                    continue
+                if force or self.tk.getboolean(self.tk.call("wm", "stackorder", str(w), "isbelow", str(below))):
+                    w.lift(below)
+                below = w
+            except tk.TclError:  # tidy is minimized or a window is just closing
+                pass
+        if force and self._on_top:
+            top = self._on_top[-1]
+            try:
+                (top.focus_lastfor() or top).focus_force()
+            except tk.TclError:
+                pass
+
+    def _watch_on_top(self):
+        self.bring_popups_up()
+        if self._on_top:
+            self.after(250, self._watch_on_top)
+        else:
+            self._on_top_watch = False
 
     def popup_open(self):
         """True while a menu or dialog holds the window (a grab, or a Mac popup waiting for an outside click)."""
@@ -5011,6 +5098,10 @@ class App(tk.Tk):
             path, clicked = str(win), str(e.widget)
             if clicked == path or clicked.startswith(path + "."):
                 return  # a click inside the popup: its own buttons handle it
+            if close is None:  # a popup that stays open until ✕ or a button: just bring it back up
+                self.after_idle(bring_front)
+                self.after_idle(lambda: self.bring_popups_up(force=True))
+                return
             close()
             if win.winfo_exists():  # it stayed open (the update is busy): keep it in front
                 self.after_idle(bring_front)
@@ -5434,7 +5525,7 @@ class App(tk.Tk):
         self.check_link.pack_forget()  # the "tidy X is out" link takes its place
         link = self.update_link
         link.configure(text=f"⬆  tidy {version} is out. Get it")
-        link.bind("<Button-1>", lambda _e: not self.popup_open() and UpdateDialog(self, version, url, files))
+        link.bind("<Button-1>", lambda _e: self.open_update(version, url, files))
         link.bind("<Enter>", lambda _e: link.configure(style="UpdateHover.TLabel"))
         link.bind("<Leave>", lambda _e: link.configure(style="Update.TLabel"))
         link.pack(side="right", padx=(0, 16))
@@ -5459,8 +5550,7 @@ class App(tk.Tk):
         if newer:  # same as the check on launch: the link, and the prompt (even for a version skipped before)
             self._checking = None
             self.show_update(*newer, ask=False)
-            if not self.popup_open():
-                UpdateDialog(self, *newer)
+            self.open_update(*newer)
             return
         if latest:
             text, style = f"✓  You're on the latest version ({APP_VERSION})", "CheckOk.TLabel"
@@ -5479,6 +5569,14 @@ class App(tk.Tk):
         if self.popup_open() or "workflow" not in self.settings:
             if tries > 0:
                 self.after(3000, self.ask_update, version, url, tries - 1, files)
+            return
+        self.open_update(version, url, files)
+
+    def open_update(self, version, url, files=None):
+        """Open the update prompt. If it (or another popup) is already open, bring that to the front instead,
+        so a click on the update link never opens a second one or hides the first behind tidy."""
+        if self.popup_open() or any(w.winfo_exists() for w in self._on_top):
+            self.bring_popups_up(force=True)
             return
         UpdateDialog(self, version, url, files)
 
